@@ -1,3 +1,5 @@
+Web version: https://onholdlab.com/lab-notes/llm-review-methods-2026-12/en/
+
 # Do three "make the model review better" methods beat plain prompting at the same model and budget?
 
 ONHOLDLAB, 2026-12-20
