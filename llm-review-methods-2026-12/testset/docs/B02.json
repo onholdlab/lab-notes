@@ -1,0 +1,136 @@
+{
+ "doc_id": "B02",
+ "domain": "tutorial",
+ "title": "STM32F103 Blue Pill：用 ADC 讀取 MQ-2 氣體感測器並由 UART 輸出",
+ "context": "情境：我（做 STM32 教學的學生）寫給要照著在自己電腦上操作的同學，讀者靠它從 CubeMX 設定一路做到 Keil 燒錄並在序列埠看到讀值。",
+ "sentences": [
+  {
+   "id": "S01",
+   "text": "# STM32F103 Blue Pill：用 ADC 讀取 MQ-2 氣體感測器並由 UART 輸出"
+  },
+  {
+   "id": "S02",
+   "text": "這份流程書讓學生在自己的電腦上，從 CubeMX 設定一路做到 Keil 燒錄，並在序列埠看到讀值。"
+  },
+  {
+   "id": "S03",
+   "text": "## 事前準備"
+  },
+  {
+   "id": "S04",
+   "text": "硬體需要 Blue Pill 一塊、ST-Link V2 一支、USB-TTL（CH340）一條、MQ-2 模組一個與杜邦線若干。"
+  },
+  {
+   "id": "S05",
+   "text": "軟體需要 STM32CubeMX、Keil MDK 與 STM32F1 的 Device Family Pack，另外要一套序列埠助手。"
+  },
+  {
+   "id": "S06",
+   "text": "此流程在我的 Windows 11 電腦、CubeMX 6.9、Keil MDK 5.38 實測成功，因此學生換任何版本或使用其他 STM32 型號也能照做。"
+  },
+  {
+   "id": "S07",
+   "text": "## 接線"
+  },
+  {
+   "id": "S08",
+   "text": "MQ-2 的 VCC 接 Blue Pill 的 5V 腳，GND 接 GND。"
+  },
+  {
+   "id": "S09",
+   "text": "MQ-2 的 AO 腳直接接 PA0，因為 PA0 是 ADC1 的通道 0。"
+  },
+  {
+   "id": "S10",
+   "text": "USB-TTL 的 RX 接 PA9（USART1_TX），TX 接 PA10（USART1_RX），GND 共地。"
+  },
+  {
+   "id": "S11",
+   "text": "ST-Link 的 SWDIO、SWCLK、GND、3.3V 依序接到 Blue Pill 排針上對應的腳位。"
+  },
+  {
+   "id": "S12",
+   "text": "## CubeMX 設定"
+  },
+  {
+   "id": "S13",
+   "text": "開啟 CubeMX 後選擇 File > New Project，在 MCU Selector 搜尋 STM32F103C8Tx 並雙擊。"
+  },
+  {
+   "id": "S14",
+   "text": "在 Pinout & Configuration 分頁，Categories 選 System Core > RCC，High Speed Clock (HSE) 選 Crystal/Ceramic Resonator。"
+  },
+  {
+   "id": "S15",
+   "text": "在 Categories 選 Analog > ADC1，Mode 勾選 IN0，Parameter Settings 的 Sampling Time 選 239.5 Cycles。"
+  },
+  {
+   "id": "S16",
+   "text": "在 Clock Configuration 分頁把 HCLK 設為 72 MHz，ADC Prescaler 設為 /6。"
+  },
+  {
+   "id": "S17",
+   "text": "除以 6 後 ADC 時脈為 12 MHz，取樣 239.5 個週期加轉換 12.5 個週期共 252 個週期，所以單次轉換約 2.1 μs。"
+  },
+  {
+   "id": "S18",
+   "text": "在 Categories 選 Connectivity > USART1，Mode 選 Asynchronous，Baud Rate 填 115200。"
+  },
+  {
+   "id": "S19",
+   "text": "在 Project Manager 分頁，Toolchain / IDE 選 MDK-ARM，Project Name 填 adc_mq2，再按 GENERATE CODE。"
+  },
+  {
+   "id": "S20",
+   "text": "## Keil 程式與編譯"
+  },
+  {
+   "id": "S21",
+   "text": "用 Keil 開啟 adc_mq2/MDK-ARM 底下的 .uvprojx，在 main.c 的 USER CODE BEGIN 2 區塊先呼叫 HAL_ADCEx_Calibration_Start(&hadc1)。"
+  },
+  {
+   "id": "S22",
+   "text": "在 USER CODE BEGIN 3 區塊讀取 HAL_ADC_GetValue，並用 sprintf 與 HAL_UART_Transmit 輸出。"
+  },
+  {
+   "id": "S23",
+   "text": "按 Project > Build Target，確認 Build Output 視窗顯示 0 Error(s)。"
+  },
+  {
+   "id": "S24",
+   "text": "## 燒錄"
+  },
+  {
+   "id": "S25",
+   "text": "燒錄前先把 BOOT0 的跳線帽移到 1，這樣 ST-Link 才能把程式寫入 Flash。"
+  },
+  {
+   "id": "S26",
+   "text": "在 Keil 選 Flash > Configure Flash Tools，Debug 分頁的下拉選單選 ST-Link Debugger，Utilities 分頁勾選 Use Debug Driver。"
+  },
+  {
+   "id": "S27",
+   "text": "選 Flash > Download 開始燒錄，Build Output 出現 Verify OK 代表寫入完成。"
+  },
+  {
+   "id": "S28",
+   "text": "## 驗證結果"
+  },
+  {
+   "id": "S29",
+   "text": "序列埠助手的鮑率設為 9600，COM 埠選 USB-TTL 對應的編號後按開啟。"
+  },
+  {
+   "id": "S30",
+   "text": "看到序列埠持續印出數字，就代表 ADC 已經設定成功。"
+  },
+  {
+   "id": "S31",
+   "text": "若想測試反應，可把沾了酒精的棉花靠近 MQ-2，讀值應該明顯上升。"
+  },
+  {
+   "id": "S32",
+   "text": "若完全沒有輸出，先檢查 TX 與 RX 是否接反。"
+  }
+ ]
+}

@@ -1,0 +1,114 @@
+{
+ "doc_id": "C07",
+ "problems": [
+  {
+   "pid": "C07-P1",
+   "type": "T1",
+   "subtype": "前後設定矛盾",
+   "anchors": [
+    "S27"
+   ],
+   "what": "S27 要學生把終端機鮑率設為 9600，還說這與 CubeMX 設定一致，但 S12 在 CubeMX 設的是 115200。",
+   "why": "兩端鮑率必須相同，照 S27 設定會出現亂碼或收不到資料；終端機應設為 115200。",
+   "keywords": [
+    "9600",
+    "115200",
+    "鮑率",
+    "baud rate",
+    "不一致",
+    "S12"
+   ]
+  },
+  {
+   "pid": "C07-P2",
+   "type": "T1",
+   "subtype": "傳輸時間算錯",
+   "anchors": [
+    "S28"
+   ],
+   "what": "13 bytes × 10 bits = 130 bits，除以 115200 bps 約為 1.13 ms，文件卻寫 0.11 ms，差了 10 倍。",
+   "why": "130/115200 ≈ 0.00113 秒，正確約 1.1 ms；結論「遠小於 1 秒」仍成立，但數字錯了一個數量級。",
+   "keywords": [
+    "0.11 ms",
+    "1.1 ms",
+    "1.13",
+    "130 bits",
+    "數量級",
+    "10 倍"
+   ]
+  },
+  {
+   "pid": "C07-P3",
+   "type": "T2",
+   "subtype": "TX/RX未交叉",
+   "anchors": [
+    "S23"
+   ],
+   "what": "接線寫成模組 TX 接 PA9（STM32 的 TX）、RX 接 PA10（STM32 的 RX），也就是 TX 接 TX、RX 接 RX。",
+   "why": "UART 必須交叉接線：一端的 TX 接另一端的 RX。正確接法是模組 TX 接 PA10（RX），模組 RX 接 PA9（TX）。",
+   "keywords": [
+    "交叉",
+    "TX 接 RX",
+    "RX 接 TX",
+    "PA9",
+    "PA10",
+    "對接"
+   ]
+  },
+  {
+   "pid": "C07-P4",
+   "type": "T2",
+   "subtype": "中斷接收未重新啟動",
+   "anchors": [
+    "S20"
+   ],
+   "what": "文件說 HAL_UART_Receive_IT 只要呼叫一次，之後每個位元組都會自動觸發回呼，不需要重新啟動接收。",
+   "why": "HAL 的 Receive_IT 收滿指定長度（這裡是 1 byte）後就會結束接收，必須在 HAL_UART_RxCpltCallback 裡再呼叫一次 HAL_UART_Receive_IT，否則只會收到第一個字元。",
+   "keywords": [
+    "HAL_UART_Receive_IT",
+    "重新呼叫",
+    "re-arm",
+    "RxCpltCallback",
+    "只收到一個",
+    "回呼中再啟動"
+   ]
+  },
+  {
+   "pid": "C07-P5",
+   "type": "T3",
+   "subtype": "遺漏共地",
+   "anchors": [
+    "S24"
+   ],
+   "what": "接線只接 TX/RX 兩條，並說兩邊各自供電即可，完全沒有提到要把 USB 轉 TTL 模組的 GND 接到 Blue Pill 的 GND。",
+   "why": "UART 訊號準位以 GND 為參考，沒有共地時可能出現亂碼或完全不通；必須補上 GND 對 GND 的連線。",
+   "keywords": [
+    "GND",
+    "共地",
+    "接地",
+    "參考電位",
+    "第三條線",
+    "common ground"
+   ]
+  },
+  {
+   "pid": "C07-P6",
+   "type": "T3",
+   "subtype": "驗證不足卻下結論",
+   "anchors": [
+    "S29"
+   ],
+   "what": "只看到板子送出的 Hello STM32，就判定 UART「收發都正常」並進入下一單元，測試流程中沒有驗證 S04 承諾的 echo 接收功能。",
+   "why": "看到 Hello 只證明 STM32→電腦方向（TX）可用，接收（RX、中斷、回呼）完全沒有測到；應該補上在終端機鍵入字元、確認有回傳的步驟。",
+   "keywords": [
+    "只驗證 TX",
+    "接收",
+    "RX",
+    "echo",
+    "回傳",
+    "鍵入字元",
+    "單向"
+   ]
+  }
+ ]
+}

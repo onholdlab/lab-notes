@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>審查方法實驗結果</title>
+<meta name="claude:search" content="一份實驗結果頁：比較讓 AI 模型審查文件、抓出已知問題的幾種做法（直接做、固定檢查表、題庫、聯想庫、少用肯定句），結論是三個被測方法都沒有比直接做更好。讀者可以挑 36 份題目之一，看藏在句子裡的問題，切換做法與模型，看各做法抓到與漏掉哪些。白底、綠色色帶、區間圖與逐句標記，像產品更新紀錄或研究結果摘要頁。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#07130d);--ink:light-dark(#0b0b10,#e8f3ed);--mute:light-dark(#545a63,#9fb3a8);--line:light-dark(#dfe5e2,#1f3329);--mist:light-dark(#eafaf2,#0d2219);--g:#00a862;--gi:light-dark(#007a47,#4fd69a);--t1:light-dark(#2b59c3,#8fb0ff);--t2:light-dark(#b8560b,#ffb070);--t3:light-dark(#8a2f8f,#e79be8);--miss:light-dark(#c0392b,#ff8a7a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,"Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk","Noto Sans TC",sans-serif;font-weight:700;line-height:1.1;margin:0}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.src{font-size:13px;color:var(--mute)}
+code{font-size:14px;overflow-wrap:anywhere}
+button{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--g);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.hero{background:var(--g);color:#06150d}
+.hero .k{font-size:15px;font-weight:600;margin:0 0 14px}
+.hero h1{font-size:clamp(32px,4.4vw,50px);max-width:20ch}
+.hg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(24px,4vw,56px);align-items:start}
+@media(max-width:1000px){.hg{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--bg);color:var(--ink);border-radius:6px;padding:18px clamp(14px,2vw,24px) 14px}
+.panel h2{font-size:20px}
+.panel .note{font-size:14px;color:var(--mute);margin:6px 0 4px}
+.hero p.lede{font-size:17px;max-width:62ch;margin:18px 0 0}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;margin-top:28px;border-top:1px solid #06150d55}
+.figs div{padding:14px 16px 4px 0}
+.figs b{display:block;font:700 clamp(28px,3.4vw,40px)/1 "Space Grotesk",sans-serif}
+.figs span{font-size:14px;display:block;margin-top:6px}
+</style>
+<header class="band hero"><div class="wrap hg"><div>
+<p class="k">ONHOLDLAB 方法實驗・2026 年 12 月</p>
+<h1>三個審查方法，都沒有比「直接叫模型找問題」抓到更多</h1>
+<p class="lede">我們把三個自己想出來的審查方法（千萬題庫法、聯想庫、少用肯定句）寫成能跑的程式與固定提示詞，讓同一個模型、用同樣的呼叫次數，去審 36 份各藏 6 個已知問題的文件。事前寫好判定規則，再跑 2,088 次。結果是負面的：沒有一個方法比最簡單的做法好——照事前規則，排除了 5 個百分點以上的增益。這句話只在「審查文件、抓已知問題」、這兩個模型、這批 AI 寫的題目上成立。</p>
+<div class="figs">
+<div><b>76.4%</b><span>直接做（Haiku 5.5，呼叫 1 次）</span></div>
+<div><b style="white-space:nowrap">74.3–74.6%</b><span>三個方法（呼叫 1 次），彼此只差 0.3 點</span></div>
+<div><b>80.5%</b><span>直接做 3 次合併</span></div>
+<div><b>89.0%</b><span>直接做，換 Sonnet 5.5</span></div>
+</div>
+<p class="src" style="color:#06150dcc;margin-top:10px">抓到率＝216 個已知問題被指出的比例。來源：<code>results-round2.md</code>（36 份合併、Sonnet 複驗兩節）。算分規則與另一個模型盲判的一致率 77%，低於事前要求的 85%，所以結論只算暫定（見下方〈算分也有誤差〉）。</p>
+</div>
+<div class="panel">
+<h2>每個做法減掉對照，差距落在哪裡</h2>
+<p class="note">點是差距（百分點），灰線是 95% 區間（以文件為單位重抽 10,000 次）。事前規定：差距至少 +5 而且區間下界大於 0 才算贏；淡綠是這個門檻區，沒有一個做法的區間整段落在裡面。</p>
+<div class="chart" id="forest"></div>
+<div class="axis" id="axis"><div></div><div></div><div></div></div>
+<p class="src" style="margin:6px 0 0">來源：<code>results-round2.md</code> 的比較表。</p>
+</div>
+</div></header>
+
+<style>
+.chart{margin-top:8px}
+.row{display:grid;grid-template-columns:minmax(0,10.5em) minmax(0,1fr) 4.2em;gap:10px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)}
+.row .lab{font-size:14px;line-height:1.3}
+.row .lab small{display:block;color:var(--mute);font-size:13px}
+.row .val{font:600 15px "Space Grotesk",sans-serif;text-align:end}
+.trk{position:relative;height:26px}
+.trk .z{position:absolute;top:0;bottom:0;width:0;border-left:1px solid var(--ink)}
+.trk .th{position:absolute;top:0;bottom:0;background:var(--mist);border-left:2px dashed var(--gi)}
+.trk .ci{position:absolute;top:11px;height:4px;background:var(--mute);border-radius:2px}
+.trk .pt{position:absolute;top:6px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:var(--ink)}
+.trk .pt.pos{background:var(--g)}
+.trk .cut{position:absolute;top:3px;font-size:13px;color:var(--mute)}
+.grp{margin:14px 0 0;font-weight:600;font-size:14px;color:var(--mute)}
+.axis{display:grid;grid-template-columns:minmax(0,10.5em) minmax(0,1fr) 4.2em;gap:10px;font-size:13px;color:var(--mute)}
+.axis div{position:relative;height:18px}
+.axis span{position:absolute;transform:translateX(-50%)}
+.verdict{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:28px;margin-top:28px}
+.verdict h3{font-size:20px;margin-bottom:6px}
+.verdict p{margin:0}
+@media(max-width:600px){.row,.axis{grid-template-columns:minmax(0,1fr) 3.6em}.row .lab{grid-column:1/-1}.axis div:first-child{display:none}.row .lab small{display:inline;margin-left:6px}}
+.verdict{margin-top:0}
+</style>
+<section class="band"><div class="wrap">
+
+<div class="verdict">
+<div><h3>三個方法：全部「沒有比它好」</h3><p>Haiku 5.5 在呼叫 1 次和 3 次兩種預算下，題庫、聯想庫、少用肯定句對最強的對照全部判定為「沒有比它好」。換 Sonnet 5.5 複驗，直接做仍是最高。</p></div>
+<div><h3>多跑幾次：區間在 0 以上，但照規則是未定</h3><p>同一個做法跑 3 次再合併，比跑 1 次多抓 4.1 個百分點，區間 +2.3～+5.8 全在 0 以上；但事前定的「贏」要 +5 以上，所以照規則是「未定」。</p></div>
+<div><h3>提示詞少用肯定句：第一輪的贏沒有重現</h3><p>前 12 份題目上，不用「必須、一定」的寫法多抓 9.3 點；新出的 24 份上反過來 −1.4 點。36 份合併 +2.2（−1.4～+5.9），未定。第一輪的贏應該是偶然。</p></div>
+</div>
+</div></section>
+
+<style>
+.scope{background:var(--mist)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:36px}
+.two h2{font-size:clamp(24px,3vw,32px);margin-bottom:12px}
+.two ul{margin:0;padding-left:1.2em}
+.two li{margin:0 0 10px}
+.warn{margin-top:28px;padding-top:18px;border-top:1px solid var(--line);max-width:80ch}
+</style>
+<section class="band scope"><div class="wrap">
+<div class="two">
+<div><h2>這次量了什麼</h2><ul>
+<li><b>一種工作：</b>審查一份 26～38 句的繁體中文工作文件，最多列 8 條問題，每條指出 1～2 個句子。</li>
+<li><b>36 份題目、216 個已知問題：</b>每份藏 6 個——內部就看得出（T1）、要外部常識（T2）、遺漏或框架錯（T3）各 2 個。題材是遊戲設計、感測器專題、作業評論、AI 代理規則、比賽企劃等 11 類。</li>
+<li><b>同模型、同預算：</b>Haiku 5.5（不開思考）每份每個做法跑 3～6 次，共 1,512 次；Sonnet 5.5 複驗 576 次。</li>
+<li><b>事前登記：</b>方法規格、第一輪 12 份題目、判定規則先凍結並記雜湊。第一輪有一半比較「未定」，照事前寫好的加題規則再出 24 份；呼叫 3 次的合併方式是看過前 12 份後才改的（登記時的串連合併讓直接做 3 次只有 70.3%，比 1 次還低）。所有改動列在 <code>AMENDMENTS.md</code>。</li>
+</ul></div>
+<div><h2>這次沒量什麼</h2><ul>
+<li><b>題目不是真實文件：</b>由 AI 出題代理寫成，而且出題者、題庫與聯想庫的作者都是 Claude，知識分布接近。</li>
+<li><b>只測兩個模型、都不先思考：</b>Opus、開延伸思考、其他公司的模型都沒測。</li>
+<li><b>只測「抓已知問題」：</b>產出品質、發想、作品好不好玩都沒測。</li>
+<li><b>方法只有一種寫法：</b>題庫 192 題、聯想庫 109 詞、每次給 8 條；給更少、讓模型自己挑、配程式驗算，結果可能不同。</li>
+</ul></div>
+</div>
+<p class="warn"><b>算分也有誤差，結論只算暫定。</b>「命中」＝指到對的句子，而且說明裡有出題者事先寫的關鍵詞。抽 80 條請另一個模型盲判，一致率 77%，低於事前要求的 85%；關鍵詞判沒命中的條目裡，約 28% 其實講的是同一個問題。改成只看句子位置重算，直接做仍最高（82.3%），方向不變。<span class="src">來源：<code>RESULT.md</code>〈算分方式的檢查〉、<code>results-round2.md</code> 最後一節</span></p>
+</div></section>
+
+<style>
+.ex h2{font-size:clamp(26px,3.4vw,36px)}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.ctl button{min-height:44px;padding:8px 14px;border:1px solid var(--line);background:var(--bg);border-radius:22px;cursor:pointer;font-size:15px}
+.ctl button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.ctl label{font-size:14px;color:var(--mute);width:100%;margin-top:6px}
+select{font:inherit;font-size:16px;min-height:44px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:100%;width:100%}
+.dochead{margin:22px 0 8px}
+.dochead h3{font-size:clamp(22px,2.6vw,28px)}
+.dochead p{margin:8px 0 0;color:var(--mute);max-width:80ch}
+.rate{font:700 20px "Space Grotesk",sans-serif}
+.cols{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:32px;margin-top:16px}
+@media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}}
+.doc{border-top:2px solid var(--ink)}
+.s{display:grid;grid-template-columns:3.2em minmax(0,1fr);gap:8px;padding:6px 6px 6px 0;border-bottom:1px solid var(--line);font-size:15px}
+.s .id{color:var(--mute);font-size:13px;padding-top:2px;padding-left:6px}
+.s.h{background:var(--mist)}
+.s.T1{box-shadow:inset 4px 0 var(--t1)}.s.T2{box-shadow:inset 4px 0 var(--t2)}.s.T3{box-shadow:inset 4px 0 var(--t3)}
+.s.cited .id::after{content:" ●";color:var(--gi)}
+.s.flash{outline:2px solid var(--g)}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border-radius:10px;margin-right:6px;color:#fff}
+.tag.T1{background:var(--t1)}.tag.T2{background:var(--t2)}.tag.T3{background:var(--t3)}
+:root .tag{color:light-dark(#fff,#07130d)}
+.pb{border-top:2px solid var(--ink)}
+.p{padding:12px 0;border-bottom:1px solid var(--line)}
+.p .top{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline}
+.p .what{margin:6px 0 0}
+.p details{margin-top:6px;font-size:14px;color:var(--mute)}
+.p summary{cursor:pointer;min-height:32px}
+.hitbar{display:flex;gap:3px;margin-top:8px}
+.hitbar i{flex:1;height:8px;border-radius:2px;background:var(--line)}
+.hitbar i.on{background:var(--g)}
+.hitbar i.half{background:linear-gradient(90deg,var(--g) 50%,var(--line) 50%)}
+.cnt{font-size:14px;margin-left:auto}
+.cnt.miss{color:var(--miss);font-weight:600}
+.jump{border:0;background:none;padding:0;cursor:pointer;text-decoration:underline;color:var(--gi);font-size:14px;min-height:32px}
+.run h3{font-size:20px;margin:28px 0 6px}
+.it{padding:10px 0;border-bottom:1px solid var(--line);font-size:15px}
+.it .m{font-size:13px;font-weight:600}
+.it .m.ok{color:var(--gi)}.it .m.half{color:var(--t2)}.it .m.no{color:var(--mute)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);margin-top:6px}
+</style>
+<section class="band ex" id="explore"><div class="wrap">
+<h2>挑一份題目，看各做法抓到哪幾個</h2>
+<p style="max-width:68ch">左邊是模型看到的文件，標色的句子藏了已知問題（藍＝內部就看得出、橘＝要外部常識、紫＝遺漏或框架錯）。右邊列出每個已知問題被選定做法抓到幾次；下方是那個做法第 1 次實際交出的答案。</p>
+<div class="ctl" role="group" aria-label="題目"><label for="pick">題目（36 份）</label><select id="pick"></select></div>
+<div class="ctl" role="group" aria-label="模型" id="models"><label>模型</label></div>
+<div class="ctl" role="group" aria-label="做法" id="arms"><label>做法</label></div>
+<p id="armdesc" class="src" style="font-size:15px;max-width:80ch"></p>
+<div id="status" class="src">正在載入題目資料…</div>
+<div id="view"></div>
+<p class="src" style="margin-top:24px">逐題次數由 <code>outputs-*.tgz</code> 的原始輸出經 <code>harness/score.py</code> 重算；各做法 36 份平均與 <code>results-round2.md</code> 一致。題目 B03、B05 的公開版把一個遊戲名換成虛構名「擲骰小館」，模型作答時看到的是原名。</p>
+</div></section>
+
+<style>
+.meth{border-top:1px solid var(--line)}
+.ml{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:22px 36px;margin-top:18px}
+.ml h3{font-size:18px;margin-bottom:4px}
+.ml p{margin:0;font-size:15px}
+footer{padding-bottom:48px}
+</style>
+<section class="band meth"><div class="wrap">
+<h2 style="font-size:clamp(24px,3vw,32px)">每個做法給了模型什麼</h2>
+<p style="max-width:70ch">每個做法都是一段程式加逐字固定的提示詞（<code>specs/methods.py</code>）。所有做法輸出上限相同：最多 8 條、每條 1～2 個句子。</p>
+<div class="ml" id="methods"></div>
+</div></section>
+
+<footer class="band"><div class="wrap src">
+<p>ONHOLDLAB・實驗日期 2026-12-20。事前登記 <code>PLAN.md</code>、登記後改動 <code>AMENDMENTS.md</code>、結論 <code>RESULT.md</code>、完整數字 <code>results-round2.md</code>、算分程式 <code>harness/score.py</code>。</p>
+</div></footer>
+
+<script>
+{
+const ARMS=[
+ ['D','直接做','只給文件與「找出問題」的要求。'],
+ ['DM','直接做・肯定句提示詞','與直接做同內容，改用「必須、一定、絕對」的說法，測提示詞的語氣。'],
+ ['FCG','固定檢查表・通用','每份文件都附同樣 8 個問題：框架類問題與最常見的四類追問。'],
+ ['FCD','固定檢查表・依類型','同一類文件附同樣 8 題：題庫裡該類排前面的 6 題加 2 題通用，不看內容。'],
+ ['QB','千萬題庫法','192 題題庫，程式依文件內容的觸發詞挑 8 題（同一類最多 2 題）附上。'],
+ ['AL','聯想庫','109 個詞的聯想庫，文件裡出現的詞觸發，最多附 8 條「看到這個詞要連帶想到的事」。'],
+ ['AS','少用肯定句・審查端','程式用 51 個斷言詞樣式標出句子（最多 15 句），要模型逐句問：真的能這麼肯定嗎、根據是什麼、有沒有反例。']
+];
+const SON=['D','DM','FCG','QB','AL','AS'];
+const DOM={game:'遊戲設計',sensor:'感測器企劃',report:'作業評論',agent_rules:'AI 代理規則',proposal:'比賽企劃',experiment:'實驗計畫',tutorial:'操作流程書',weekly:'週報',startup:'創業企劃',tech_design:'後端設計',learning:'學習報告'};
+const TY={T1:'內部就看得出',T2:'要外部常識',T3:'遺漏或框架錯'};
+const FOREST=[
+ ['Haiku 5.5・呼叫 1 次'],
+ ['千萬題庫法','對直接做',-1.9,-4.4,0.5],
+ ['聯想庫','對直接做',-2.1,-5.0,0.9],
+ ['少用肯定句・審查端','對直接做',-1.8,-4.0,0.5],
+ ['肯定句提示詞','對直接做',-2.2,-5.9,1.4],
+ ['Haiku 5.5・呼叫 3 次合併'],
+ ['千萬題庫法 ×3','對直接做 ×3',-0.2,-3.4,3.0],
+ ['題庫互補三組','對直接做 ×3',-1.3,-3.9,1.2],
+ ['聯想庫 ×3','對直接做 ×3',-1.1,-4.6,2.5],
+ ['少用肯定句 ×3','對直接做 ×3',-1.2,-3.9,1.6],
+ ['直接做 ×3','對直接做 1 次',4.1,2.3,5.8],
+ ['Sonnet 5.5 複驗・呼叫 1 次'],
+ ['千萬題庫法','對直接做',-3.5,-6.6,-0.5],
+ ['聯想庫','對直接做',-1.1,-4.0,2.0],
+ ['少用肯定句・審查端','對直接做',-11.0,-18.8,-4.3],
+ ['肯定句提示詞','對直接做',-0.4,-4.2,3.6]
+];
+const LO=-12,HI=8,X=v=>(Math.max(LO,Math.min(HI,v))-LO)/(HI-LO)*100;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sg=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1);
+const f=document.getElementById('forest');
+f.innerHTML=FOREST.map(r=>r.length===1?`<div class="grp">${r[0]}</div>`:
+ `<div class="row"><div class="lab">${r[0]}<small>${r[1]}</small></div><div class="trk">
+ <div class="th" style="left:${X(5)}%;right:0"></div><div class="z" style="left:${X(0)}%"></div>
+ <div class="ci" style="left:${X(r[3])}%;width:${X(r[4])-X(r[3])}%"></div>
+ ${r[3]<LO?`<span class="cut" style="left:0">◀</span>`:''}
+ <div class="pt${r[5]?' pos':''}" style="left:${X(r[2])}%"></div></div>
+ <div class="val">${sg(r[2])}${r[3]<LO?`<small style="display:block;font-weight:400;font-size:12px;color:var(--mute)">下界 ${sg(r[3])}</small>`:''}</div></div>`).join('');
+document.querySelector('#axis div:nth-child(2)').innerHTML=[-10,-5,0,5].map(v=>`<span style="left:${X(v)}%">${sg(v)||'0'}</span>`).join('');
+document.getElementById('methods').innerHTML=ARMS.map(a=>`<div><h3>${esc(a[1])}（${a[0]}）</h3><p>${esc(a[2])}</p></div>`).join('');
+
+let data=null,st={doc:'A01',model:'haiku',arm:'D'};
+try{const h=location.hash.slice(1);if(/^[A-D]\d\d$/.test(h))st.doc=h}catch(e){}
+const pick=document.getElementById('pick'),view=document.getElementById('view'),status=document.getElementById('status');
+function btns(){
+ document.getElementById('models').innerHTML='<label>模型</label>'+[['haiku','Haiku 5.5'],['sonnet','Sonnet 5.5']].map(m=>`<button data-m="${m[0]}" aria-pressed="${st.model===m[0]}">${m[1]}</button>`).join('');
+ const list=st.model==='sonnet'?ARMS.filter(a=>SON.includes(a[0])):ARMS;
+ if(!list.some(a=>a[0]===st.arm))st.arm='D';
+ document.getElementById('arms').innerHTML='<label>做法</label>'+list.map(a=>`<button data-a="${a[0]}" aria-pressed="${st.arm===a[0]}">${esc(a[1])}</button>`).join('');
+ document.getElementById('armdesc').textContent=ARMS.find(a=>a[0]===st.arm)[2];
+}
+function render(){
+ btns();
+ const d=data.docs.find(x=>x.id===st.doc);pick.value=d.id;
+ const A=d[st.model][st.arm];
+ const probs=d.problems,anch={};
+ probs.forEach(p=>p.anchors.forEach(a=>anch[a]=p));
+ const sample=st.model==='haiku'?A.sample:null;
+ const cited=new Set();(sample||[]).forEach(it=>it.s.forEach(x=>cited.add(x)));
+ const caught=probs.reduce((s,p)=>s+A.hits[p.pid],0);
+ const armName=ARMS.find(a=>a[0]===st.arm)[1];
+ view.innerHTML=`<div class="dochead"><h3>${esc(d.id)}　${esc(d.title)}</h3>
+ <p>${esc(DOM[d.domain]||d.domain)}・${d.sentences.length} 句・出題：${esc(d.author)}。情境：${esc(d.context)}</p>
+ <p style="color:var(--ink)">${esc(armName)}在這份跑了 ${A.n} 次，平均抓到 <span class="rate">${(A.rate*100).toFixed(1)}%</span>（6 個問題 × ${A.n} 次＝${6*A.n} 次機會，命中 ${caught} 次）</p></div>
+ <div class="cols"><div class="doc">${d.sentences.map(([id,t])=>{const p=anch[id];return `<div class="s${p?' h '+p.type:''}${cited.has(id)?' cited':''}" id="s-${id}"><span class="id">${id}</span><span>${esc(t)}</span></div>`}).join('')}
+ <div class="legend"><span>● 第 1 次答案有指到的句子</span><span>色條＝藏了已知問題的句子</span></div></div>
+ <div><div class="pb">${probs.map(p=>{const h=A.hits[p.pid];return `<div class="p"><div class="top"><span class="tag ${p.type}">${p.type} ${TY[p.type]}</span><b>${esc(p.subtype)}</b>
+ <span class="cnt${h===0?' miss':''}">${h===0?'一次都沒抓到':`${A.n} 次抓到 ${h} 次`}</span></div>
+ <div class="hitbar" aria-hidden="true">${Array.from({length:A.n},(_,i)=>`<i class="${i<h?'on':''}"></i>`).join('')}</div>
+ <p class="what">${esc(p.what)}</p>
+ <div>${p.anchors.map(a=>`<button class="jump" data-s="${a}">看 ${a}</button>`).join('　')}</div>
+ <details><summary>為什麼是問題、怎麼算命中</summary><p>${esc(p.why)}</p><p>命中要指到 ${p.anchors.join('、')}，而且說明含任一關鍵詞：${p.keywords.map(esc).join('、')}</p></details></div>`}).join('')}</div>
+ <div class="run">${sample?`<h3>${esc(armName)}第 1 次交出的答案</h3>${sample.length?sample.map((it,i)=>{const m=it.hit?`<span class="m ok">命中 ${esc(it.hit)}</span>`:it.pos?`<span class="m half">位置對上 ${esc(it.pos)}，但說明沒有關鍵詞，不算命中</span>`:`<span class="m no">沒對到已知問題（可能是誤報，也可能是答案鍵沒列的真問題）</span>`;return `<div class="it"><div>${i+1}. ${it.s.map(x=>`<button class="jump" data-s="${x}">${x}</button>`).join(' ')}　${m}</div><div>${esc(it.t)}</div></div>`}).join(''):'<p>這次輸出讀不出條目。</p>'}`
+ :`<h3>Sonnet 5.5 的答案</h3><p class="src" style="font-size:15px">這頁只收 Haiku 5.5 第 1 次的原始答案；Sonnet 的原始輸出在 <code>outputs-sonnet.tgz</code>。</p>`}</div></div></div>`;
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.m){st.model=b.dataset.m;render()}
+ else if(b.dataset.a){st.arm=b.dataset.a;render()}
+ else if(b.dataset.s){const el=document.getElementById('s-'+b.dataset.s);if(el){el.scrollIntoView({block:'center',behavior:'smooth'});el.classList.add('flash');setTimeout(()=>el.classList.remove('flash'),1400)}}
+});
+pick.addEventListener('change',()=>{st.doc=pick.value;try{history.replaceState(null,'','#'+st.doc)}catch(e){}render()});
+async function load(){
+ const r=await fetch('data.json');const rd=r.body.getReader();const parts=[];let n=0;
+ for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);n+=value.length;status.textContent=`正在載入題目資料… ${(n/1024).toFixed(0)} KB`}
+ const buf=new Uint8Array(n);let o=0;parts.forEach(p=>{buf.set(p,o);o+=p.length});
+ data=JSON.parse(new TextDecoder().decode(buf));
+ pick.innerHTML=data.docs.map(d=>`<option value="${esc(d.id)}">${esc(d.id)}　${esc(DOM[d.domain]||d.domain)}｜${esc(d.title)}</option>`).join('');
+ if(!data.docs.some(d=>d.id===st.doc))st.doc='A01';
+ status.textContent='';render();
+}
+load().catch(()=>{status.textContent='題目資料載入失敗，請重新整理頁面。'});
+addEventListener('claude:export',e=>{if(!data)return;e.detail.setRows('#view',data.docs.map(d=>({題目:d.id,標題:d.title,類型:DOM[d.domain]||d.domain,'直接做抓到率（Haiku）':(d.haiku.D.rate*100).toFixed(1)+'%','千萬題庫法':(d.haiku.QB.rate*100).toFixed(1)+'%','聯想庫':(d.haiku.AL.rate*100).toFixed(1)+'%','少用肯定句':(d.haiku.AS.rate*100).toFixed(1)+'%'})))});
+}
+</script>
+</body>
+</html>

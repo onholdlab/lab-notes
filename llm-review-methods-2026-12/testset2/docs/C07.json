@@ -1,0 +1,149 @@
+{
+ "doc_id": "C07",
+ "domain": "tutorial",
+ "title": "STM32F103 Blue Pill UART 序列通訊操作流程書",
+ "context": "由嵌入式系統課程助教撰寫，給第一次做 UART 實驗的大學部學生。學生要照著步驟完成 CubeMX 設定、Keil 程式、接線與測試，並依照文件判斷實驗是否完成、能否進入下一個感測器單元。",
+ "sentences": [
+  {
+   "id": "S01",
+   "text": "# STM32F103 Blue Pill UART 序列通訊操作流程書"
+  },
+  {
+   "id": "S02",
+   "text": "## 目的"
+  },
+  {
+   "id": "S03",
+   "text": "本流程帶大家用 CubeMX 產生 USART1 專案，在 Keil 中撰寫收發程式，並用電腦終端機與 Blue Pill 互傳字串。"
+  },
+  {
+   "id": "S04",
+   "text": "完成後，板子應該每秒送出一行訊息；收到電腦送來的字元時，也會回傳同一個字元（echo）。"
+  },
+  {
+   "id": "S05",
+   "text": "## 準備材料"
+  },
+  {
+   "id": "S06",
+   "text": "需要 Blue Pill 板一塊、ST-Link V2 燒錄器一個、USB 轉 TTL 模組（CH340 或 CP2102）一個，以及杜邦線數條。"
+  },
+  {
+   "id": "S07",
+   "text": "USB 轉 TTL 模組的電壓跳線請切到 3.3V，以配合 STM32 的 I/O 準位。"
+  },
+  {
+   "id": "S08",
+   "text": "## CubeMX 設定"
+  },
+  {
+   "id": "S09",
+   "text": "新建專案時選擇 STM32F103C8Tx，並在 SYS 中把 Debug 設為 Serial Wire；沒有設定的話，燒錄一次後可能無法再用 ST-Link 連上。"
+  },
+  {
+   "id": "S10",
+   "text": "在 RCC 中把 HSE 設為 Crystal/Ceramic Resonator，並在 Clock Configuration 把 HCLK 設為 72 MHz。"
+  },
+  {
+   "id": "S11",
+   "text": "在 Connectivity 中啟用 USART1，Mode 選 Asynchronous，CubeMX 會自動把 PA9 設為 TX、PA10 設為 RX。"
+  },
+  {
+   "id": "S12",
+   "text": "參數設為 Baud Rate 115200、Word Length 8 Bits、Parity None、Stop Bits 1，也就是常見的 8N1。"
+  },
+  {
+   "id": "S13",
+   "text": "在 NVIC Settings 勾選 USART1 global interrupt，之後的接收要用中斷方式。"
+  },
+  {
+   "id": "S14",
+   "text": "在 Project Manager 把 Toolchain 選為 MDK-ARM，按 GENERATE CODE 產生 Keil 專案。"
+  },
+  {
+   "id": "S15",
+   "text": "## 程式撰寫"
+  },
+  {
+   "id": "S16",
+   "text": "在 Keil 的 Options for Target 中勾選 Use MicroLIB，printf 才能重新導向到 UART。"
+  },
+  {
+   "id": "S17",
+   "text": "在 main.c 的 USER CODE 區塊加入 fputc 函式，內容呼叫 HAL_UART_Transmit(&huart1, (uint8_t *)&ch, 1, HAL_MAX_DELAY) 後回傳 ch。"
+  },
+  {
+   "id": "S18",
+   "text": "在 while 迴圈中呼叫 printf(\"Hello STM32\\r\\n\")，接著呼叫 HAL_Delay(1000)，就能每秒送出一行。"
+  },
+  {
+   "id": "S19",
+   "text": "接收部分先宣告一個 uint8_t rx_byte，在進入 while 迴圈前呼叫一次 HAL_UART_Receive_IT(&huart1, &rx_byte, 1)。"
+  },
+  {
+   "id": "S20",
+   "text": "之後每收到一個位元組，HAL 都會自動進入 HAL_UART_RxCpltCallback，不需要再重新啟動接收。"
+  },
+  {
+   "id": "S21",
+   "text": "回呼函式中只把旗標 rx_flag 設為 1，回到 while 迴圈後再檢查旗標，並用 HAL_UART_Transmit 把 rx_byte 送回去。"
+  },
+  {
+   "id": "S22",
+   "text": "## 接線"
+  },
+  {
+   "id": "S23",
+   "text": "USB 轉 TTL 模組的 TX 接 Blue Pill 的 PA9，RX 接 PA10。"
+  },
+  {
+   "id": "S24",
+   "text": "接線就只有這兩條：板子由 ST-Link 供電，USB 轉 TTL 模組由電腦 USB 供電，兩邊各自獨立即可。"
+  },
+  {
+   "id": "S25",
+   "text": "## 燒錄與測試"
+  },
+  {
+   "id": "S26",
+   "text": "在 Keil 按 Build，確認 0 Error 後用 ST-Link 按 Download 燒錄，再按板子上的 RESET 鍵。"
+  },
+  {
+   "id": "S27",
+   "text": "打開 Tera Term 或 PuTTY，選擇 USB 轉 TTL 對應的 COM 埠，並把鮑率設為 9600，與 CubeMX 的設定一致。"
+  },
+  {
+   "id": "S28",
+   "text": "以 115200 bps、8N1 計算，每個位元組實際要傳 10 個位元，所以 13 bytes 的 \"Hello STM32\\r\\n\" 約 0.11 ms 就能傳完，遠小於 1 秒的間隔。"
+  },
+  {
+   "id": "S29",
+   "text": "如果終端機每秒出現一行 Hello STM32，就代表 UART 收發都已正常，可以直接進入下一個感測器單元。"
+  },
+  {
+   "id": "S30",
+   "text": "## 常見問題"
+  },
+  {
+   "id": "S31",
+   "text": "如果完全收不到資料，先確認 COM 埠號是否選對，以及 CH340 或 CP2102 的驅動是否已安裝。"
+  },
+  {
+   "id": "S32",
+   "text": "如果出現亂碼，通常是兩邊鮑率不一致，或是 HSE 沒有正確設定，導致實際時脈與 CubeMX 的計算值不同。"
+  },
+  {
+   "id": "S33",
+   "text": "如果燒錄後 ST-Link 連不上，請按住 RESET 再按 Download，並回頭檢查 SYS 的 Debug 設定。"
+  },
+  {
+   "id": "S34",
+   "text": "## 繳交"
+  },
+  {
+   "id": "S35",
+   "text": "請把終端機畫面截圖與 main.c 一起上傳到課程平台。"
+  }
+ ],
+ "builder": "claude-opus-5-5"
+}

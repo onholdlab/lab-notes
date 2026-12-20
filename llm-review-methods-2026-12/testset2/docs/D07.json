@@ -1,0 +1,145 @@
+{
+ "doc_id": "D07",
+ "domain": "tutorial",
+ "title": "STM32F103 FreeRTOS 雙任務實作：LED 閃爍與按鍵控制",
+ "context": "作者是一位資工系學生，把自己做的 Blue Pill 教學流程書寫給要照著操作的同班同學與學弟妹；讀者要靠它決定能否直接照著設定 CubeMX 與 FreeRTOS，並把範例用在自己的專題上。",
+ "sentences": [
+  {
+   "id": "S01",
+   "text": "# STM32F103 FreeRTOS 雙任務實作：LED 閃爍與按鍵控制"
+  },
+  {
+   "id": "S02",
+   "text": "## 目標與環境"
+  },
+  {
+   "id": "S03",
+   "text": "本流程書帶你在 Blue Pill 上用 CubeMX 建立 FreeRTOS 專案，並以兩個任務分別處理 LED 閃爍與按鍵讀取。"
+  },
+  {
+   "id": "S04",
+   "text": "開發環境為 STM32CubeMX 搭配 Keil MDK-ARM，燒錄工具使用 ST-Link V2。"
+  },
+  {
+   "id": "S05",
+   "text": "開發板為 STM32F103C8T6，核心是 Cortex-M3，最高時脈 72MHz，具備 64KB Flash 與 20KB SRAM。"
+  },
+  {
+   "id": "S06",
+   "text": "## 硬體接線"
+  },
+  {
+   "id": "S07",
+   "text": "板載 LED 位於 PC13 且為低電位點亮，所以輸出 0 會亮、輸出 1 會熄。"
+  },
+  {
+   "id": "S08",
+   "text": "按鍵一端接 PA0、另一端接 GND，PA0 在 CubeMX 設為 GPIO_Input 並啟用內部上拉。"
+  },
+  {
+   "id": "S09",
+   "text": "若要外接 LED，請串聯 330Ω 電阻接到 PA1；以 3.3V 輸出與約 2V 的順向壓降估算，電流約 4mA。"
+  },
+  {
+   "id": "S10",
+   "text": "## CubeMX 設定"
+  },
+  {
+   "id": "S11",
+   "text": "在 Pinout 頁面把 SYS 的 Debug 設為 Serial Wire，避免之後燒錄後無法再連線。"
+  },
+  {
+   "id": "S12",
+   "text": "在 Middleware 啟用 FREERTOS，介面選 CMSIS_V1，並新增兩個任務 LedTask 與 KeyTask，優先權皆設為 osPriorityNormal。"
+  },
+  {
+   "id": "S13",
+   "text": "SYS 的 Timebase Source 維持預設的 SysTick 即可，不需要另外更動。"
+  },
+  {
+   "id": "S14",
+   "text": "LedTask 與 KeyTask 的堆疊各設 128 words，這對只做 GPIO 操作的任務已經足夠，不需要再調整。"
+  },
+  {
+   "id": "S15",
+   "text": "## 程式撰寫"
+  },
+  {
+   "id": "S16",
+   "text": "LedTask 的迴圈內每次呼叫 HAL_GPIO_TogglePin 後執行 osDelay(500)，也就是每 500ms 切換一次 LED。"
+  },
+  {
+   "id": "S17",
+   "text": "因為每 500ms 切換一次，LED 的閃爍頻率為 2Hz。"
+  },
+  {
+   "id": "S18",
+   "text": "KeyTask 每 20ms 讀取一次 PA0，連續兩次讀到低電位才判定為按下，藉此濾掉機械彈跳。"
+  },
+  {
+   "id": "S19",
+   "text": "按下時 KeyTask 會改變一個全域旗標 blinkEnable，LedTask 依此決定是否閃爍。"
+  },
+  {
+   "id": "S20",
+   "text": "旗標宣告為 volatile 的 uint8_t，兩個任務之間只有一寫一讀，所以這個範例不另外加互斥鎖。"
+  },
+  {
+   "id": "S21",
+   "text": "另一種做法是在 EXTI 中斷中用 xSemaphoreGiveFromISR 通知 KeyTask，延遲更低。"
+  },
+  {
+   "id": "S22",
+   "text": "若採用這個做法，請把 PA0 的 EXTI 中斷優先權設為 0，讓它能最優先搶佔並安全呼叫 FromISR 函式。"
+  },
+  {
+   "id": "S23",
+   "text": "## 編譯與測試"
+  },
+  {
+   "id": "S24",
+   "text": "在 Keil 按 F7 編譯，確認 0 Error 後按 Load 燒錄，並按板上 Reset 重新啟動。"
+  },
+  {
+   "id": "S25",
+   "text": "正常情況下 PC13 的 LED 會以固定節奏閃爍，按一下按鍵會暫停，再按一下恢復。"
+  },
+  {
+   "id": "S26",
+   "text": "我在一塊 Blue Pill 上連續按了 20 次按鍵，LED 只有 17 次正確切換狀態，另外 3 次沒有反應。"
+  },
+  {
+   "id": "S27",
+   "text": "這 20 次的結果顯示按鍵偵測完全可靠，可以直接用在後續的專題。"
+  },
+  {
+   "id": "S28",
+   "text": "## 常見問題"
+  },
+  {
+   "id": "S29",
+   "text": "若燒錄後 LED 完全不動，先檢查 BOOT0 是否接 GND，以及 CubeMX 是否已產生 Keil 專案而非 Makefile。"
+  },
+  {
+   "id": "S30",
+   "text": "若程式一進 osKernelStart 就卡住，通常是 heap 不足，可到 FreeRTOS 設定調高 TOTAL_HEAP_SIZE。"
+  },
+  {
+   "id": "S31",
+   "text": "因為上述步驟在我這塊 Blue Pill 上全部成功，所以這份流程可以套用到所有 STM32 開發板。"
+  },
+  {
+   "id": "S32",
+   "text": "## 延伸練習"
+  },
+  {
+   "id": "S33",
+   "text": "練習一：新增第三個任務，用 UART 每秒印出 blinkEnable 的狀態。"
+  },
+  {
+   "id": "S34",
+   "text": "練習二：把 LED 的亮滅改用 PWM 呼吸燈實作，並比較 CPU 使用率。"
+  }
+ ],
+ "builder": "claude-sonnet-5-5"
+}

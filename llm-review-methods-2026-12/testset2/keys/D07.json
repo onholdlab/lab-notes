@@ -1,0 +1,115 @@
+{
+ "doc_id": "D07",
+ "problems": [
+  {
+   "pid": "D07-P1",
+   "type": "T1",
+   "subtype": "頻率計算錯",
+   "anchors": [
+    "S17"
+   ],
+   "what": "每 500ms 切換一次 LED，卻寫成閃爍頻率 2Hz。",
+   "why": "每 500ms 切換一次，亮加滅一個完整週期是 1000ms，頻率應為 1Hz。",
+   "keywords": [
+    "500ms",
+    "1Hz",
+    "週期",
+    "1000ms",
+    "切換",
+    "頻率"
+   ]
+  },
+  {
+   "pid": "D07-P2",
+   "type": "T1",
+   "subtype": "結論與數據不符",
+   "anchors": [
+    "S27"
+   ],
+   "what": "文件自己的測試只有 17/20 次正確，卻下結論說按鍵偵測完全可靠。",
+   "why": "20 次中有 3 次沒反應（成功率 85%），與「完全可靠」矛盾，應先找出漏判原因（取樣間隔、去彈跳邏輯）再下結論。",
+   "keywords": [
+    "17 次",
+    "3 次",
+    "85%",
+    "完全可靠",
+    "沒反應",
+    "漏判"
+   ]
+  },
+  {
+   "pid": "D07-P3",
+   "type": "T2",
+   "subtype": "HAL 時基與 SysTick 衝突",
+   "anchors": [
+    "S13"
+   ],
+   "what": "FreeRTOS 專案中把 HAL 的 Timebase Source 維持為 SysTick。",
+   "why": "FreeRTOS 的系統節拍與排程已使用 SysTick，HAL 時基也用同一個會造成衝突與時序異常；CubeMX 建議改用其他計時器（如 TIM1 或 TIM4）作為 HAL 時基。",
+   "keywords": [
+    "SysTick",
+    "Timebase Source",
+    "HAL_Delay",
+    "TIM1",
+    "時基",
+    "衝突"
+   ]
+  },
+  {
+   "pid": "D07-P4",
+   "type": "T2",
+   "subtype": "中斷優先權設定錯",
+   "anchors": [
+    "S22"
+   ],
+   "what": "要在 ISR 中呼叫 FromISR API，卻把 EXTI 優先權設為 0。",
+   "why": "Cortex-M 的優先權數值越小越優先，FreeRTOS 規定會呼叫 FromISR API 的中斷，優先權數值必須大於或等於 configMAX_SYSCALL_INTERRUPT_PRIORITY（CubeMX 預設 5）；設為 0 會觸發 assert 或造成 HardFault。",
+   "keywords": [
+    "configMAX_SYSCALL_INTERRUPT_PRIORITY",
+    "NVIC",
+    "優先權",
+    "FromISR",
+    "數值越小",
+    "assert",
+    "HardFault"
+   ]
+  },
+  {
+   "pid": "D07-P5",
+   "type": "T3",
+   "subtype": "缺實測就斷言",
+   "anchors": [
+    "S14"
+   ],
+   "what": "直接斷言 128 words 堆疊足夠，沒有任何實測依據。",
+   "why": "應用 uxTaskGetStackHighWaterMark 或啟用堆疊溢位檢查來確認剩餘堆疊；HAL 呼叫與日後加入 UART 輸出等會增加用量，堆疊不足會造成難以追查的當機。",
+   "keywords": [
+    "uxTaskGetStackHighWaterMark",
+    "堆疊溢位",
+    "stack overflow",
+    "實測",
+    "128 words",
+    "剩餘堆疊"
+   ]
+  },
+  {
+   "pid": "D07-P6",
+   "type": "T3",
+   "subtype": "結論適用範圍過大",
+   "anchors": [
+    "S31"
+   ],
+   "what": "只在一塊 Blue Pill 上成功，就宣稱可套用到所有 STM32 開發板。",
+   "why": "不同系列與開發板的腳位、LED 極性、時脈、記憶體與 CubeMX 的 FreeRTOS 設定都不同，樣本只有一塊 F103C8T6，只能說適用於同型板子。",
+   "keywords": [
+    "所有 STM32",
+    "一塊",
+    "Blue Pill",
+    "適用範圍",
+    "腳位",
+    "其他開發板",
+    "樣本"
+   ]
+  }
+ ]
+}
