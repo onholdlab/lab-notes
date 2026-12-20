@@ -1,3 +1,5 @@
+官網版：https://onholdlab.com/lab-notes/long-context-recall-2026-12/
+
 # 長對話裡，AI 會不會忘掉使用者中途改過的要求
 
 ONHOLDLAB　2026-12-03　[English](README.en.md)

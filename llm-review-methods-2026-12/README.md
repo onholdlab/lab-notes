@@ -1,3 +1,5 @@
+官網版：https://onholdlab.com/lab-notes/llm-review-methods-2026-12/
+
 # 三個「讓模型審得更好」的方法，同模型同預算下有沒有比直接做好
 
 ONHOLDLAB　2026-12-20

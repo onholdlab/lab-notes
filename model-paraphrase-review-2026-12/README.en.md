@@ -1,3 +1,5 @@
+Web version: https://onholdlab.com/lab-notes/model-paraphrase-review-2026-12/en/
+
 # When turning a user's words into notes, which model is least likely to overstate them?
 
 ONHOLDLAB, 2026-12-10, [繁體中文](README.md)

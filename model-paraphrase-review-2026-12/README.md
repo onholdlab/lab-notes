@@ -1,3 +1,5 @@
+官網版：https://onholdlab.com/lab-notes/model-paraphrase-review-2026-12/
+
 # 把使用者的原話轉述成紀錄時，哪個模型最不會「說過頭」
 
 ONHOLDLAB　2026-12-10　[English](README.en.md)
