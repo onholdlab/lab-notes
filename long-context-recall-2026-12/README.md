@@ -1,46 +1,46 @@
-官網版：https://onholdlab.com/lab-notes/long-context-recall-2026-12/
+Web version: https://onholdlab.com/lab-notes/long-context-recall-2026-12/en/
 
-# 長對話裡，AI 會不會忘掉使用者中途改過的要求
+# In a long conversation, does AI forget requirements the user changed midway?
 
-ONHOLDLAB　2026-12-03　[English](README.en.md)
+ONHOLDLAB, 2026-12-03, [繁體中文](README.md)
 
-## 為什麼做這個
+## Why
 
-我大部分的工作是跟 Claude 長時間來回討論，常常碰到一種情況：我中途講過的修改，後來做出來的東西裡不見了。我想知道問題出在哪裡：是對話太長、模型讀不到前面的內容，還是在摘要或轉述時被改掉的。這個實驗由 Claude 設計、出題、執行和評分，我提出的是問題本身。
+Most of my work is long back-and-forth with Claude, and I often find that a change I asked for midway is missing from what gets built later. I wanted to know where it goes wrong: is the conversation too long for the model to read back, or does the change get lost when it is summarized or paraphrased? Claude designed, generated, ran and scored this experiment; I supplied the question.
 
-## 怎麼測
+## How it was tested
 
-用程式產生一份很長的假對話紀錄，約 7～8 萬字元，把 5～7 條使用者的修改要求（顏色、字級、按鈕文字、圓角等）藏在不同位置，其餘是跟題目無關的填充文字。最後一則要模型照紀錄做出一份設定，再用程式檢查每一條要求有沒有被套用。每一輪的預測都在跑之前寫好、先存進 git。
+A script generated a long fake conversation log of about 70–80k characters, hiding 5–7 user change requests (colors, font sizes, button labels, corner radius) at different positions among unrelated filler. The final message asked the model to produce a settings file from the log, and a script checked whether each request was applied. Predictions for every round were written and committed to git before running.
 
-一共三輪：
+There were three rounds:
 
-- 第 1、2 輪：Haiku、Sonnet、Opus 直接讀全文。
-- 第 3 輪：題目做難，另外先讓 Opus 或 Sonnet 把紀錄寫成摘要，再讓模型照摘要做。
+- Rounds 1–2: Haiku, Sonnet and Opus read the full log.
+- Round 3: harder tasks, plus a version where Opus or Sonnet first summarized the log and the model worked from the summary.
 
-## 結果
+## Results
 
-- 第 1、2 輪共 24 次、108 格，一格都沒丟。
-- 第 3 輪 168 格丟了 1 格。那 1 格是 Haiku 記得要求，但沒有自己取新名字。
-- 我事前的預測大多錯了：我預期長對話中段會丟最多，Haiku 會丟兩到六成，實際上都沒有。
+- Rounds 1–2: 24 runs, 108 checks, nothing lost.
+- Round 3: 1 of 168 checks lost. In that one, Haiku remembered the request but didn't come up with a new name itself.
+- Most of my predictions were wrong: I expected the middle of long logs to lose the most, and Haiku to lose 20–60%. Neither happened.
 
-真正看到的問題在另一個地方。**摘要會改掉語氣**：原話是「我覺得用橘的可能比較好」，6 份摘要裡有 5 份寫成「改成橘色」。猶豫被寫成了決定。
+The real problem showed up elsewhere. **Summaries changed the tone**: the original line was "I think orange might be better", and 5 of 6 summaries wrote "change to orange". Hesitation turned into a decision.
 
-## 這代表什麼，不代表什麼
+## What this does and doesn't show
 
-在這個長度、這種題目下，「對話長」本身沒有讓要求丟掉。比較值得防的是轉述時把「可能」寫成「確定」。
+At this length and with these tasks, length alone didn't make requirements disappear. The thing worth guarding against is paraphrasing "maybe" into "decided".
 
-但題目偏容易，這是審查時抓到的：
+But the tasks were easy, as a review pointed out:
 
-- 有幾則提示會讓模型回頭找。
-- 輸出格式等於把每個欄位都列出來。
-- 有兩條要求的最終值剛好等於最早的值。
+- Some messages nudged the model to look back.
+- The output format listed every field.
+- Two requirements ended at their original values.
 
-此外每種條件只跑 1～3 次，樣本很小。這裡也沒有模擬真實的多輪工作，或系統自動壓縮對話的情況。
+Each condition also ran only 1–3 times, and this didn't simulate real multi-turn work or automatic context compression.
 
-## 公開了什麼，沒公開什麼
+## What's public and what isn't
 
-`files/` 裡有三輪的預測、第 3 輪的提示詞、評分程式和評分結果。
+`files/` holds the predictions for all three rounds, the round-3 prompts, the scoring scripts and the scores (in Chinese).
 
-假對話的填充文字是從我私人的工作筆記裡抽的，所以產生器、紀錄本身、摘要和模型輸出都沒有公開。預測檔裡提到的 `library/…` 路徑都指向那個私人 repo。
+The filler text was drawn from my private work notes, so the generator, the logs, the summaries and the model outputs are not public. Paths like `library/…` in the prediction files point to that private repo.
 
-花費：三輪合計約 750 萬 token，用的是 Claude 訂閱的子代理，不是 API。
+Cost: about 7.5M tokens across three rounds, using Claude subscription sub-agents rather than the API.

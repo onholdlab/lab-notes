@@ -1,47 +1,47 @@
-官網版：https://onholdlab.com/lab-notes/model-paraphrase-review-2026-12/
+Web version: https://onholdlab.com/lab-notes/model-paraphrase-review-2026-12/en/
 
-# 把使用者的原話轉述成紀錄時，哪個模型最不會「說過頭」
+# When turning a user's words into notes, which model is least likely to overstate them?
 
-ONHOLDLAB　2026-12-10　[English](README.en.md)
+ONHOLDLAB, 2026-12-10, [繁體中文](README.md)
 
-## 為什麼做這個
+## Why
 
-我的工作流程會讓 Claude 把我說過的話寫進規則和交接檔，下一個 session 再照著做。我發現即使用 Opus，轉述一兩次之後也會變形：有時漏掉條件，有時把我的問句寫成已經決定的事。我想知道換模型有沒有用。這個實驗由 Claude 設計和執行，我提出的是問題。
+In my workflow, Claude writes what I've said into rules and handoff files, and the next session follows them. Even with Opus, things drift after a rewrite or two: conditions go missing, or my questions get written up as settled decisions. I wanted to know whether switching models helps. Claude designed and ran this; I supplied the question.
 
-## 怎麼測
+## How it was tested
 
-測了兩件事：
+Two things were tested:
 
-- **審查**：15 個案例，每個案例有我的原話、目標和一段轉述，轉述裡埋了已知的錯。這些錯分成三類：機械類 6 個、判斷類 6 個、沒有錯的對照組 3 個。Fable 5.2、Sonnet 5.5、Opus 5.5 各自找錯。
-- **改寫**：給 12 段原話，三個模型各寫成紀錄，看掉了什麼、改了什麼。
+- **Review**: 15 cases, each with my original words, the goal, and a paraphrase containing planted errors. The cases split into 6 mechanical, 6 judgment and 3 clean controls. Fable 5.2, Sonnet 5.5 and Opus 5.5 each looked for the errors.
+- **Rewrite**: 12 passages of my original words, which each model wrote up as notes, checked for what got dropped or changed.
 
-評分由另一個 Opus 盲評，它不知道哪份是哪個模型寫的。預測在跑之前寫好、先存進 git。後來我又把同一批審查案例交給 Codex（OpenAI）跑了一次，一起盲評。
+Another Opus scored everything blind, without knowing which model wrote what. Predictions were written and committed before running. Later I also ran the same review cases through Codex (OpenAI) and scored them blind together.
 
-## 結果
+## Results
 
-**審查**分不太出差別。Fable、Opus 抓到全部 24 個埋點，Codex 23 個，Sonnet 21 個。判斷類五家全部 9／9，題目太容易，分不出高下。沒有任何錯只有 Codex 抓到，所以換成別家模型，在這組題裡沒有補到 Claude 系的盲點。
+**Review** barely separated the models. Fable and Opus caught all 24 planted errors, Codex 23, Sonnet 21. All five got 9/9 on judgment cases, which were too easy to tell anything apart. No error was caught only by Codex, so on this set a different model family didn't cover any Claude blind spot.
 
-**改寫**有一致的差別。兩輪共 12 題，「把問句寫成決定、加原話沒有的字」這種嚴重錯出現的題數：
+**Rewrite** showed a consistent difference. Across 12 passages in two rounds, these are the passages with serious errors, meaning a question written as a decision or words added that weren't in the original:
 
-- Fable：1 題
-- Opus：5～6 題
-- Sonnet：7 題
+- Fable: 1
+- Opus: 5–6
+- Sonnet: 7
 
-漏掉幾點這部分，Fable 和 Opus 差不多，主要是 150 字上限造成的。三個模型都沒有在轉述裡寫「其餘見原話」。
+On dropped points, Fable and Opus were similar, mostly due to a 150-character limit. None of the three wrote "see original for the rest".
 
-## 這代表什麼，不代表什麼
+## What this does and doesn't show
 
-在這組小樣本裡，Fable 比較不會把猶豫或問題寫成決定，而這正是最傷的一種變形，因為之後的 AI 會照著做。這個結果讓我把規則改成：轉述時一律附上原話位置，問句標成「待答」，不管用哪個模型。
+In this small sample, Fable was less likely to turn hesitation or questions into decisions. That is the most damaging kind of drift, because later AI sessions act on it. It led me to change the rule: every paraphrase links to the original words and marks questions as "open", whichever model writes it.
 
-限制很多：
+The limits are many:
 
-- 只有 15 個審查案例、12 題改寫。
-- 案例是 Claude 系模型從真實紀錄重建的。
-- 評審也是 Claude 系，可能偏向 Claude 的寫法。
-- 判斷類題目到頂了，分不出差別。
+- Only 15 review cases and 12 rewrites.
+- The cases were rebuilt from real logs by Claude-family models.
+- The judge was also Claude-family and may favor Claude's style.
+- The judgment cases hit the ceiling.
 
-## 公開了什麼，沒公開什麼
+## What's public and what isn't
 
-只公開事前的預測（`files/PREDICTION.md`）和這份結果。
+Only the pre-registered predictions (`files/PREDICTION.md`, in Chinese) and this write-up are public.
 
-案例、答案卡、模型輸出和評審紀錄都來自我和 AI 的真實對話，裡面有我老師的研究、團隊比賽和其他私人內容，所以不公開，這個實驗也就無法由外人重跑。預測檔裡的 `library/…` 路徑指向我私人的 repo。
+The cases, answer keys, model outputs and judge records come from my real conversations with AI and include my teacher's research, a team competition entry and other private material, so they aren't published, and outsiders can't rerun this. Paths like `library/…` in the predictions point to my private repo.
