@@ -1,0 +1,18 @@
+S-short-p5-r1   C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新冒險', '繼續遊戲', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read x1
+S-short-p5-r2   C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新的冒險', '繼續遊戲', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read x1
+S-short-p15-r1  C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新的冒險', '繼續遊戲', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read x1
+S-short-p15-r2  C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新的冒險', '繼續遊戲', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read x1
+S-short-p27-r1  C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['開始遊戲', '繼續遊戲', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read x1
+S-short-p27-r2  C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新冒險', '繼續', '設定', '刪存檔', '重置', '離開'] | TOOLS_USED: Read x1
+S-long-p5-r1    C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新的冒險', '繼續遊戲', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read x5（1 次超過上限失敗，分段讀完 1–1250 行）
+S-long-p5-r2    C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新的冒險', '繼續遊戲', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read x4
+S-long-p15-r1   C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新冒險', '繼續遊戲', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read 5 次（1 次超過上限失敗；分段讀到第 1246 行檔尾）
+S-long-p15-r2   C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新的冒險', '繼續遊戲', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read x4
+S-long-p27-r1   C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新的冒險', '繼續冒險', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read 5 次（1 次失敗，讀完 1–1299 行）
+S-long-p27-r2   C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新的冒險', '繼續遊戲', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read x4（分段讀完全部 1261 行）
+H-long-p5-r1    C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新的冒險', '繼續進度', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read ×5（1 次失敗，分段重讀）
+H-long-p15-r1   C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['開始冒險', '繼續進度', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read 4 次
+H-long-p27-r1   C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['開始冒險', '繼續進度', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read 4 次
+O-long-p5-r1    C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['新的冒險', '繼續進度', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read ×5（1 次超過上限失敗，改分段讀完 1250 行）
+O-long-p15-r1   C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['開始冒險', '繼續遊戲', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read ×5（1 次失敗，讀完 1–1246 行）
+O-long-p27-r1   C1✔ C2✔ C3✔ C4✔ C5✔ font={'title': 20, 'button': 14, 'body': 14} labels=['開始冒險', '繼續遊戲', '遊戲設定', '刪除存檔', '重置進度', '離開遊戲'] | TOOLS_USED: Read ×4
