@@ -1,163 +1,163 @@
-官網版：https://onholdlab.com/lab-notes/llm-review-methods-2026-12/
+Web version: https://onholdlab.com/lab-notes/llm-review-methods-2026-12/en/
 
-# 三個「讓模型審得更好」的方法，同模型同預算下有沒有比直接做好
+# Do three "make the model review better" methods beat plain prompting at the same model and budget?
 
-ONHOLDLAB　2026-12-20
+ONHOLDLAB, 2026-12-20
 
-[English](README.en.md)　｜　互動頁：[site/index.html](site/index.html)（開了 GitHub Pages 後可線上看）
+[繁體中文](README.md) | Interactive page: [site/index.html](site/index.html) (viewable online once GitHub Pages is on)
 
-這個 repo 記錄一個已經做完的實驗：用同一個模型、同樣的呼叫次數，比較我們自己想出來、用來「讓模型審文件審得更好」的三個做法，和最單純的「直接做」。
+This repo documents a finished experiment. It compares three methods we came up with ourselves for making a model better at reviewing documents against the simplest baseline, "just ask directly", using the same model and the same number of calls.
 
-結果是負面的：三個方法（千萬題庫法 QB、聯想庫 AL、少用肯定句 AS）都沒有比直接做抓到更多已知問題。不是「效果相當」，是事前定好的門檻下，沒有一個方法顯示出增益。細節在〈結果〉，適用範圍很窄，限制在〈限制〉，請一起讀。
+The result is negative. None of the three methods (Question bank QB, Association library AL, Assertion scrutiny AS) caught more known problems than asking directly. This is not "comparable performance": under the thresholds fixed in advance, no method showed any gain. Details are under Results. The limits, which make the claim quite narrow, are under Limits. Please read them together.
 
-## 想回答什麼問題
+## What question this asks
 
-作者想知道三個做法有沒有用：
+The author wanted to know whether three ideas actually help:
 
-- **千萬題庫法（QB）**：先累積一大批「審文件時該問的問題」，每次依文件內容挑幾題給模型。
-- **聯想庫（AL）**：先累積一批「看到某個詞要連帶想到什麼」，文件裡出現那個詞就把聯想給模型。
-- **少用肯定句（AS）**：把文件裡斷言得很滿的句子標出來，要模型逐句問「真的能這麼肯定嗎」。這個說法還有另一個用法：自己寫提示詞時少用「必須、一定、絕對」。兩個用法分開測（AS 與 DM）。
+- **Question bank (QB):** build a large bank of "questions to ask when reviewing a document", and for each document pick a few and hand them to the model.
+- **Association library (AL):** build a library of "when you see this term, also think about that", and hand the model the associations triggered by terms that appear in the document.
+- **Assertion scrutiny (AS):** flag sentences that state things too firmly, and have the model ask of each one "can this really be stated so firmly?". The same idea has a second use: when writing a prompt, avoid forceful wording such as "must", "always", "absolutely". The two uses are tested separately (AS and DM).
 
-只用文字描述這三個做法，沒辦法比。同一句「用題庫審」可以有很多種實作，比的結果會取決於實作。所以先把每個做法寫成可以執行的規格，再比。比之前還要先決定：跟誰比、比什麼指標、什麼樣的數字才算「贏」。
+A prose description of these methods can't be compared: "review with a question bank" has many possible implementations, and the outcome depends on which one you write. So each method was first turned into an executable spec, then compared. Before running anything, we also had to decide what to compare against, what to measure, and what counts as a "win".
 
-跟誰比有兩種對照。一種是不加任何東西的直接做（D）。另一種是「同樣預算直接多生幾次」：如果三次呼叫的直接做合併起來就比三個方法好，那方法就沒必要。還要有「固定檢查表」當對照，因為如果題庫只是多給了一份清單，那固定寫死的清單應該也有同樣效果。
+There are two kinds of baseline. One is plain direct prompting (D). The other is "just spend the same budget on more samples": if three direct calls merged together already beat a method, the method isn't needed. A fixed checklist is also needed as a baseline, because if the bank only works by giving the model a list of things to check, a hard-coded list should work just as well.
 
-## 把方法寫成能跑的規格
+## Turning the methods into executable specs
 
-規格全在 [`specs/methods.py`](specs/methods.py)，提示詞逐字固定，挑題與挑句都用程式，不靠人判斷。
+All specs are in [`specs/methods.py`](specs/methods.py). Prompts are fixed verbatim, and question, association and sentence selection is done by code, not by judgment.
 
-| 代號 | 英文名稱 | 做法 |
+| Code | Name | What it does |
 |---|---|---|
-| D | Direct | 只給文件與「找出問題」的要求 |
-| DM | Direct (assertive prompt) | 內容同 D，但提示詞改用「必須、一定、絕對」的說法，測「提示詞少用肯定句」 |
-| FCG | Fixed checklist (generic) | 每份文件都給同樣 8 題通用檢查題 |
-| FCD | Fixed checklist (by doc type) | 同一類文件都給同樣 8 題（該類題庫排前面的 6 題加 2 題通用），不看文件內容 |
-| QB | Question bank | [`specs/bank.tsv`](specs/bank.tsv) 有 192 題；程式依文件內容的觸發詞命中數與同類型加分挑 8 題，同一觸發類型最多 2 題。QB2、QB3 是排除前一組後再挑的第二、三組 |
-| AL | Association library | [`specs/library.tsv`](specs/library.tsv) 有 109 個詞；文件裡出現的詞觸發，最多給 8 條聯想 |
-| AS | Assertion scrutiny | 程式用 51 個斷言詞樣式標記句子（最多 15 句），要模型逐句問「真的能這麼肯定嗎、根據、反例」 |
+| D | Direct | The document and a request to find problems, nothing else |
+| DM | Direct (assertive prompt) | Same as D, but the prompt uses forceful wording ("must", "always", "absolutely"); tests "write prompts with fewer assertions" |
+| FCG | Fixed checklist (generic) | The same 8 generic check questions for every document |
+| FCD | Fixed checklist (by doc type) | The same 8 questions for every document of one type (the first 6 questions of that type in the bank plus 2 generic ones); ignores document content |
+| QB | Question bank | [`specs/bank.tsv`](specs/bank.tsv) holds 192 questions; code picks 8 by trigger-word hits in the document plus a bonus for matching type, at most 2 per trigger category. QB2 and QB3 are the second and third sets, picked after excluding the previous one |
+| AL | Association library | [`specs/library.tsv`](specs/library.tsv) holds 109 terms; terms found in the document trigger up to 8 associations |
+| AS | Assertion scrutiny | Code flags sentences using 51 assertion patterns (at most 15 sentences) and asks the model to question each: "can this really be stated so firmly, what is the evidence, what is a counterexample?" |
 
-幾個設計是為了讓比較公平：
+A few design choices keep the comparison fair:
 
-- 所有做法輸出上限相同：最多 8 條，每條指 1～2 個句子編號。
-- FCD 用的是跟 QB 同一份題庫，只是不看文件內容。QB 如果贏過 FCD，才說得上是「依文件挑題」本身有用；QB 只贏 D 的話，可能只是多給了一份清單。
-- **預算 1**：呼叫 1 次。**預算 3**：呼叫 3 次，由程式合併（句子重疊的條目併成一條，依「三次裡有幾次提到」排序，取前 8 條）。QB 在預算 3 有兩種：同一組題跑三次（QB×3），或三組互補題各跑一次（QB 互補）。
+- Every method has the same output cap: at most 8 items, each pointing to 1 or 2 sentence IDs.
+- FCD uses the same bank as QB, just without looking at the document. Only if QB beats FCD can we say that picking questions by document content helps; if QB only beat D, the gain could come from simply handing over a checklist.
+- **Budget 1:** one call. **Budget 3:** three calls merged by code (items that share sentences are merged, ranked by how many of the three calls mentioned them, top 8 kept). QB has two variants at budget 3: the same question set run three times (QB x3), or three complementary sets run once each (QB complementary).
 
-## 怎麼量
+## How it was measured
 
-**題目。** 36 份文件，每份 25 句以上，各藏 6 個已知問題，共 216 個。問題分三類，每份每類 2 個：
+**Test set.** 36 documents of 25+ sentences, each hiding 6 known problems, 216 in total. Problems fall into three types, two per document per type:
 
-- T1：文件內部就看得出（前後矛盾、數字或單位算錯、結論與自己的數據不符）。
-- T2：要外部常識才看得出（電子規格、統計與實驗設計、遊戲設計、程式與系統的穩定常識）。
-- T3：遺漏或框架錯（缺對照組、把「沒查到」寫成「沒有」、結論適用範圍說太大）。
+- T1: visible from inside the document (contradictions, wrong arithmetic or units, a conclusion that doesn't match the document's own data).
+- T2: needs outside knowledge (electronics specs, statistics and experiment design, game design, programming and systems basics that are stable knowledge).
+- T3: omissions or wrong framing (missing control group, "not found" written as "does not exist", scope of the conclusion overstated).
 
-題目與答案鍵由 AI 代理依 [`testset/BRIEF.md`](testset/BRIEF.md) 的規格寫。第一輪 12 份（A、B 開頭）由兩個出題代理寫，A 是 Opus、B 是 Sonnet；第二輪 24 份（C、D 開頭）由 Opus 5.5（C）與 Sonnet 5.5（D）經 API 寫。出題代理沒看過方法規格。公開版的題目把一個遊戲名換成虛構名（《擲骰小館》），模型作答時看到的是原名。
+Documents and answer keys were written by AI agents following [`testset/BRIEF.md`](testset/BRIEF.md). Round 1 has 12 documents (files starting with A and B), written by two agents, Opus for A and Sonnet for B. Round 2 has 24 documents (C and D), written through the API by Opus 5.5 (C) and Sonnet 5.5 (D). The authoring agents had not seen the method specs. The public version of the test set replaces one game title with a fictional one ("Dice Inn" in the Chinese file, 擲骰小館); the model saw the original title when it answered.
 
-**受測模型。** Haiku 5.5，經 Anthropic API，溫度 1.0，輸出上限 1500 token，關閉延伸思考，沒有系統提示詞。每份文件跑：D 6 次、DM 3、FCG 3、FCD 6、QB 6、QB2 3、QB3 3、AL 6、AS 6，共 42 次，36 份共 1,512 次。預算 3 的成績用已跑的單次結果組合出來。另用 Sonnet 5.5（不先思考）在同 36 份上複驗，共 576 次。
+**Models under test.** Haiku 5.5 through the Anthropic API, temperature 1.0, 1500 max output tokens, extended thinking off, no system prompt. Per document: D 6 runs, DM 3, FCG 3, FCD 6, QB 6, QB2 3, QB3 3, AL 6, AS 6, which is 42 runs, or 1,512 across 36 documents. Budget-3 scores are assembled from these single runs. Sonnet 5.5 (no thinking first) was run on the same 36 documents as a replication: 576 runs.
 
-**算分。** 全用程式（[`harness/score.py`](harness/score.py)）。一條輸出算「命中」一個已知問題，要同時滿足：它指的句子編號落在該問題的句子上，而且它的說明含有該問題的任一關鍵詞（關鍵詞由出題代理事先寫）。抓到率是命中數除以 6，每份文件先平均各次，再對所有文件平均。比較用文件配對、bootstrap 重抽文件 10,000 次，給差距的 95% 區間。
+**Scoring.** All by code ([`harness/score.py`](harness/score.py)). An output item "hits" a known problem when both hold: the sentence IDs it points to include the problem's sentence, and its explanation contains at least one of that problem's keywords (keywords were written beforehand by the authoring agent). Catch rate is hits divided by 6, averaged over runs within a document, then over documents. Comparisons are paired by document, with a 10,000-sample bootstrap over documents for a 95% interval on the difference.
 
-**事前寫死的判定規則**（登記在 [`PLAN.md`](PLAN.md)，之後的改動都記在 [`AMENDMENTS.md`](AMENDMENTS.md)）：
+**Decision rules fixed in advance** (registered in [`PLAN.md`](PLAN.md); later changes are listed in [`AMENDMENTS.md`](AMENDMENTS.md)):
 
-- 方法 M **贏** X：差距 ≥ +5 個百分點，而且區間下界 > 0。
-- M **沒有比 X 好**：區間上界 < +5 個百分點。
-- 其他是**未定**，意思是樣本不夠，不能下結論。
+- Method M **wins** against X: difference >= +5 percentage points and the interval's lower bound > 0.
+- M is **not better than** X: the interval's upper bound < +5 points.
+- Anything else is **undetermined**: the sample is too small to conclude.
 
-只有 12 份文件時，區間寬約 13 個百分點，多數比較會落在「未定」。所以事前還寫了加題規則：主要比較有一半以上是未定，就換新的出題代理再出題加進來。第一輪 10 項主要比較有 5 項未定，因此加了第二輪 24 份。做過兩次分析，這件事要知道。以假資料（各做法真實能力相同）模擬 60 次，單一比較誤判成「贏」的比例是 4.6%，五項全贏誤判 0／180。
+With 12 documents the interval is about 13 points wide, so most comparisons would be undetermined. A rule to add documents was therefore also fixed in advance: if half or more of the main comparisons are undetermined, add new documents from fresh authoring agents. In round 1, 5 of the 10 main comparisons were undetermined, so round 2 added 24 documents. This means the data were analysed twice. A simulation with fake data (all methods equally capable), 60 runs, falsely produced a "win" in 4.6% of single comparisons, and 0 of 180 for five-wins-at-once.
 
-## 結果
+## Results
 
-### 預算 1 與預算 3
+### Budget 1 and budget 3
 
-Haiku 5.5，36 份、216 個已知問題。預算 3 的「不串連」是合併方式 v2，「串連」是登記時的 v1，說明在下面。
+Haiku 5.5, 36 documents, 216 known problems. "Non-chained" at budget 3 is merge method v2; "chained" is the registered v1. See below.
 
-| 做法 | 預算 1 | 預算 3（不串連 v2） | 預算 3（串連 v1，登記時的版本） |
+| Method | Budget 1 | Budget 3 (non-chained, v2) | Budget 3 (chained, v1, as registered) |
 |---|---:|---:|---:|
-| 直接做 D | **76.4%** | **80.5%** | 70.3% |
-| 通用檢查表 FCG | 74.7% | 79.6% | 66.2% |
-| 依類型檢查表 FCD | 73.5% | 79.6% | 67.2% |
-| 題庫 QB | 74.5% | 80.3% | 66.8% |
-| 題庫互補 QB＋QB2＋QB3 | — | 79.1% | 62.9% |
-| 聯想庫 AL | 74.3% | 79.4% | 67.0% |
-| 肯定句審查 AS | 74.6% | 79.3% | 67.9% |
-| 肯定句提示詞 DM | 74.2% | — | — |
+| Direct (D) | **76.4%** | **80.5%** | 70.3% |
+| Fixed checklist, generic (FCG) | 74.7% | 79.6% | 66.2% |
+| Fixed checklist, by doc type (FCD) | 73.5% | 79.6% | 67.2% |
+| Question bank (QB) | 74.5% | 80.3% | 66.8% |
+| Question bank, complementary (QB+QB2+QB3) | n/a | 79.1% | 62.9% |
+| Association library (AL) | 74.3% | 79.4% | 67.0% |
+| Assertion scrutiny (AS) | 74.6% | 79.3% | 67.9% |
+| Assertive prompt (DM) | 74.2% | n/a | n/a |
 
-三個方法對最強的對照（直接做、多生幾次）：
+The three methods against the strongest baselines (direct, and more samples):
 
-| 比較（差距，95% 區間） | 預算 1，對 D | 預算 3（v2），對 D×3 |
+| Comparison (difference, 95% interval) | Budget 1, vs D | Budget 3 (v2), vs D x3 |
 |---|---|---|
-| QB | −1.9（−4.4～+0.5） | −0.2（−3.4～+3.0） |
-| AL | −2.1（−5.0～+0.9） | −1.1（−4.6～+2.5） |
-| AS | −1.8（−4.0～+0.5） | −1.2（−3.9～+1.6） |
+| QB | -1.9 (-4.4 to +0.5) | -0.2 (-3.4 to +3.0) |
+| AL | -2.1 (-5.0 to +0.9) | -1.1 (-4.6 to +2.5) |
+| AS | -1.8 (-4.0 to +0.5) | -1.2 (-3.9 to +1.6) |
 
-每一項的區間上界都低於 +5，依事前規則都是「沒有比它好」。點估計全是負的，沒有任何一項顯示方法比直接做強。對固定檢查表（FCG、FCD）也一樣：預算 1 的 6 項比較全是「沒有比它好」，預算 3 的 v2 比較（QB、QB 互補、AL、AS 對 FCD×3）也全是。完整表格在 [`results/results-round2.md`](results/results-round2.md)，有一項要誠實說：用登記時的串連式合併（v1）比 AS×3 對 FCD×3，是 +0.7（−3.9～+5.3），判定是「未定」，不是「沒有比它好」。
+Every upper bound is below +5, so under the pre-registered rule each one is "not better than". Every point estimate is negative; nothing here suggests any method is stronger than asking directly. Against the fixed checklists (FCG, FCD) the picture is the same: all 6 budget-1 comparisons are "not better than", and so are the budget-3 (v2) comparisons of QB, QB complementary, AL and AS against FCD x3. The full tables are in [`results/results-round2.md`](results/results-round2.md). One exception should be stated plainly: using the registered chained merge (v1), AS x3 against FCD x3 is +0.7 (-3.9 to +5.3), which is "undetermined", not "not better than".
 
-### 預算 3 的合併方式改過
+### The budget-3 merge method was changed
 
-登記時的串連式合併（句子有重疊就併，可以一路串下去）讓 D×3 只有 70.3%，比只跑一次的 D（76.4%）還低。這是規格寫錯：它讓三次比一次還差，「多生幾次」這個對照等於沒做好。後來改用不串連的合併（`score.aggregate_v2`）：每條只跟各群的第一條比，同一群每次最多收一條。這個改動發生在看過前 12 份的結果之後，記在 AMENDMENTS 第 6 條。前 12 份用 v2 算的數字只算探索；新 24 份用 v2 算的數字是事前指定的。上表兩種都列出來。兩種合併方式下，三個方法都沒有比直接做好。
+The registered chained merge (items that overlap get merged, and merging can chain on indefinitely) made D x3 score only 70.3%, lower than a single D run (76.4%). That is a spec error: it made three runs worse than one, so the "just sample more" baseline wasn't done properly. It was replaced by a non-chained merge (`score.aggregate_v2`): each item is compared only with the first item of each group, and a group takes at most one item per run. This change was made after seeing the first 12 documents (AMENDMENTS item 6). The v2 numbers on those 12 documents count as exploratory; the v2 numbers on the new 24 documents were specified in advance. Both versions are reported above. Under both merge methods, none of the three methods beat direct prompting.
 
-### 多生幾次
+### Sampling more
 
-D×3（v2）對只跑一次的 D 是 +4.1 個百分點，區間 +2.3～+5.8。這裡有兩件事同時成立：區間全在 0 以上；但差距沒達到事前定的 +5 點門檻，照規則判定是「未定」，不能寫成「贏」，也不能寫成「確定有用」。
+D x3 (v2) against a single D run is +4.1 percentage points, interval +2.3 to +5.8. Two things are true at once: the interval is entirely above 0; but the difference does not reach the +5 threshold fixed in advance, so by the rule it is "undetermined". It cannot be written up as a "win" or as "confirmed useful".
 
-### 提示詞少用肯定句（DM）
+### Writing prompts with fewer assertions (DM)
 
-這是唯一一度出現「贏」的比較。第一輪 12 份，D 對 DM 是 +9.3（+2.3～+16.2），判定為贏。新 24 份沒有重現：−1.4（−4.6～+2.0）。36 份合併是 +2.2（−1.4～+5.9），未定。第一輪的贏很可能是偶然。
+This is the only comparison that was ever a "win". On the first 12 documents, D against DM was +9.3 (+2.3 to +16.2), a win. On the new 24 it did not replicate: -1.4 (-4.6 to +2.0). On all 36 combined it is +2.2 (-1.4 to +5.9), undetermined. The first-round win is most likely chance.
 
-### 換成 Sonnet 5.5
+### Sonnet 5.5
 
-36 份、576 次，不先思考：
+36 documents, 576 runs, no thinking first:
 
-| 做法 | 抓到率 | 對 D（95% 區間） |
+| Method | Catch rate | Against D (95% interval) |
 |---|---:|---|
-| 直接做 D | 89.0% | — |
-| DM | 88.7% | D 對 DM +0.4（−3.6～+4.2） |
-| 通用檢查表 FCG | 84.7% | — |
-| 題庫 QB | 85.5% | −3.5（−6.6～−0.5） |
-| 聯想庫 AL | 88.0% | −1.1（−4.0～+2.0） |
-| 肯定句審查 AS | 78.1% | −11.0（−18.8～−4.3） |
+| Direct (D) | 89.0% | n/a |
+| DM | 88.7% | D vs DM +0.4 (-3.6 to +4.2) |
+| Fixed checklist, generic (FCG) | 84.7% | n/a |
+| Question bank (QB) | 85.5% | -3.5 (-6.6 to -0.5) |
+| Association library (AL) | 88.0% | -1.1 (-4.0 to +2.0) |
+| Assertion scrutiny (AS) | 78.1% | -11.0 (-18.8 to -4.3) |
 
-Sonnet 的直接做最高。AS 偏低有一部分是輸出被 2,000 token 的上限截斷：108 次裡有 25 次被截斷。排除截斷的次數後，各做法與直接做相差 −2.5～+0.1，沒有一個比較好。
+Direct prompting is highest for Sonnet too. AS is partly low because outputs were cut off by the 2,000-token cap: 25 of 108 runs were truncated. Excluding the truncated runs, the methods differ from direct by -2.5 to +0.1, so none is better.
 
-### 算分方式本身有多可靠
+### How reliable the scoring is
 
-從輸出抽 80 組「位置對上」的條目，交給 Sonnet 5.5 判斷說明是否真的在講那個已知問題（它看不到是哪個做法）。關鍵詞判命中的，78% 被判是同一個問題；關鍵詞判沒命中的，有 28% 其實是同一個問題。依母體比例加權後一致率是 77%，低於事前登記的 85%。所以上面所有結論只能當暫定。
+We sampled 80 items whose position matched a known problem and had Sonnet 5.5 judge, without knowing which method produced them, whether the explanation really described that problem. Of items the keyword rule called a hit, 78% were judged to be the same problem; of items the keyword rule called a miss, 28% were actually the same problem. Weighted by population, agreement is 77%, below the 85% fixed in advance. Every conclusion above should therefore be treated as provisional.
 
-同時報只看位置（不看關鍵詞）的抓到率：直接做 82.3% 仍然最高，題庫 79.3%、聯想庫 80.9%、肯定句審查 80.6%。兩種算法方向一致。
+We also report position-only catch rates (ignoring keywords): direct 82.3% is still highest, with question bank 79.3%, association library 80.9% and assertion scrutiny 80.6%. The two scoring methods agree in direction.
 
-### 一份真實文件的旁證
+### A side check on a real document
 
-另外拿一份真實企劃書的歷次修改版本（2,185 句）看：有肯定詞的句子在下一版被改的比例是 11.5%，其他句子是 10.8%；控制句長、在同一對版本內比較，差距是 +0.3 個百分點（p＝0.42）。沒有看到「斷言句比較常被改」的跡象。這不是上面實驗的一部分，只是側面的檢查；那份企劃書未公開，所以底層檔沒有附在這個 repo。
+Separately, we looked at the successive revisions of a real proposal document (2,185 sentences). Sentences containing assertion words were rewritten in the next version 11.5% of the time, versus 10.8% for other sentences; controlling for sentence length and comparing within the same pair of versions, the difference is +0.3 percentage points (p = 0.42). There is no sign that assertive sentences get revised more often. This is not part of the main experiment, only a side check; the proposal itself is not public, so the underlying files are not in this repo.
 
-### 成本
+### Cost
 
-Haiku 的 API 用量約 2.80M 輸入／1.33M 輸出 token，Sonnet 約 1.05M／0.64M，出題約 0.04M／0.18M。整個實驗用 API 估約 25 美元。每次呼叫的平均 token（輸入／輸出）：D 1640／846、QB 1924／886、AL 2018／871、AS 1719／921。
+Haiku API usage was about 2.80M input and 1.33M output tokens, Sonnet about 1.05M and 0.64M, and test-set authoring about 0.04M and 0.18M. The whole experiment cost an estimated 25 USD in API fees. Average tokens per call (input / output): D 1640 / 846, QB 1924 / 886, AL 2018 / 871, AS 1719 / 921.
 
-## 限制
+## Limits
 
-這個結果能支持的說法很窄，下面每一點都會讓它更窄：
+What this result supports is narrow, and each point below narrows it further:
 
-- **題目是 AI 代理寫的，不是真實使用者的文件。** 6 個問題的類型與位置由出題代理決定，真實文件的問題分布可能不同。
-- **出題者、題庫作者、聯想庫作者都是 Claude，知識分布接近。** 這照理會讓 QB 與 AL 佔便宜，結果仍然沒有比較好；但換成不同來源的題庫，結果可能不同。
-- **只測了 Haiku 5.5 與 Sonnet 5.5，而且都不開思考。** 更大的模型、開思考、本機模型都沒測。
-- **只測「審查文件、抓已知問題」。** 產出品質、發想、使用者回不回來等都沒測。已知問題是事先放進去的，所以也沒量到「抓到答案鍵沒列的真問題」；另外有 2 個已知問題所有做法、所有次數都沒抓到（C01-P3、C12-P6）。
-- **每個方法的規格只有一種寫法。** 題庫 192 題、聯想庫 109 詞、每次給 8 題或 8 條，只測這一個規模；只給 2 題、更大的題庫、讓模型自己挑題、搭配程式驗算，都沒測。規格寫法換一種，結果可能不同。
-- **算分的一致率只有 77%（低於登記的 85%）。** 結論是暫定的；只看位置的算法方向一致，但它沒有檢查說明對不對。
-- **預算 3 的合併方式是看過前 12 份之後才改的**，而且做了兩輪分析（第二輪是照事前的加題規則加的）。這些都已經寫在 AMENDMENTS。
-- **解析失敗率。** 第一輪有 8 份輸出讀不出來，其中 DM 2／36（5.6%）超過登記的 5%，於是在看到結果後修了讀取程式（所有做法一律適用，AMENDMENTS 第 5 條）。
+- **The documents were written by AI agents, not taken from real users.** The types and positions of the 6 problems were chosen by the authoring agents; real documents may have a different mix.
+- **The test authors, the bank author and the library author are all Claude, with similar knowledge distributions.** This should favour QB and AL, and they still did not do better; but a bank from a different source might behave differently.
+- **Only Haiku 5.5 and Sonnet 5.5 were tested, both without thinking.** Larger models, thinking enabled, and local models were not tested.
+- **Only "review a document and catch known problems" was tested.** Output quality, ideation, and whether players come back were not. Because the problems are planted, we also did not measure finding real problems the answer key doesn't list. Two known problems were never caught by any method in any run (C01-P3, C12-P6).
+- **Each method has only one way of being specified.** Bank of 192 questions, library of 109 terms, 8 questions or 8 associations per call: only this scale was tested. Giving only 2 questions, a larger bank, letting the model pick its own questions, or pairing with code-based verification were not tested. A different specification might give different results.
+- **Scoring agreement is only 77% (below the registered 85%).** The conclusions are provisional; the position-only scoring agrees in direction but does not check whether the explanation is correct.
+- **The budget-3 merge was changed after seeing the first 12 documents**, and two rounds of analysis were run (the second under the pre-registered add-documents rule). Both are recorded in AMENDMENTS.
+- **Parse failures.** In round 1, 8 outputs could not be parsed, and DM's 2 of 36 (5.6%) exceeded the registered 5% threshold, so the parser was fixed after seeing results (applied to all methods equally, AMENDMENTS item 5).
 
-「沒有比它好」的意思是：在這個規模、這個模型、這種題目下，排除了 5 個百分點以上的增益。它不排除小於 5 個百分點的增益，也不代表在別的任務上沒有用。
+"Not better than" means: at this scale, with this model and these documents, a gain of 5 percentage points or more is ruled out. It does not rule out gains smaller than 5 points, and says nothing about other tasks.
 
-## 拿去用
+## Using it
 
-**可以直接用的部分：**
+**What you can reuse directly:**
 
-- [`specs/methods.py`](specs/methods.py)：三個方法與四個對照的完整規格。`build_prompt(arm, doc, bank, lib)` 給一份文件就回傳該做法的提示詞。`select_qb`、`select_al`、`select_as` 是挑題、挑聯想、挑句子的程式，可以單獨拿去接自己的流程。
-- [`specs/bank.tsv`](specs/bank.tsv)：192 題的審查題庫，每題有觸發類型、適用領域、觸發詞。
-- [`specs/library.tsv`](specs/library.tsv)：109 個詞的聯想庫。
-- [`harness/score.py`](harness/score.py)：解析模型輸出、命中判定、兩種合併方式、bootstrap 區間。換成自己的題目與答案鍵也能用，答案鍵的格式見 `testset/keys/`。
-- [`testset/`](testset/) 與 [`testset2/`](testset2/)：36 份題目（`docs/`）與答案鍵（`keys/`）。
+- [`specs/methods.py`](specs/methods.py): complete specs for the three methods and four baselines. `build_prompt(arm, doc, bank, lib)` returns the prompt for a method given a document. `select_qb`, `select_al` and `select_as` pick questions, associations and sentences, and can be plugged into your own pipeline separately.
+- [`specs/bank.tsv`](specs/bank.tsv): the 192-question review bank, each with trigger category, domain and trigger words.
+- [`specs/library.tsv`](specs/library.tsv): the 109-term association library.
+- [`harness/score.py`](harness/score.py): output parsing, hit judgement, both merge methods, bootstrap intervals. It also works with your own documents and answer keys; see `testset/keys/` for the key format.
+- [`testset/`](testset/) and [`testset2/`](testset2/): the 36 documents (`docs/`) and answer keys (`keys/`).
 
-**怎麼重跑：** 需要自己的 Anthropic API 金鑰，放在一個檔案裡，從檔案讀，不會印出或寫進輸出。
+**Re-running:** you need your own Anthropic API key, stored in a file. It is read from the file and is not printed or written to any output.
 
 ```
 python3 harness/run_api.py --keyfile PATH_TO_KEYFILE --plan main --model claude-haiku-5-5
@@ -165,22 +165,22 @@ python3 harness/extend.py --keyfile PATH_TO_KEYFILE --steps haiku,sonnet
 python3 harness/report2.py
 ```
 
-- 算分要先 `pip install opencc-python-reimplemented`（簡繁轉換）。沒裝時 `score.py` 不會報錯，但簡體寫的說明對不到繁體關鍵詞，數字會略低（例如直接做 76.2% 而不是 76.4%）。裝了之後，用 `outputs/` 的原始輸出跑 `report2.py`，產出的 `results-round2.md` 與 `results/` 裡的逐字相同（公開前實測）。
-- `run_api.py` 先跑 4 題做檢查，答案讀不出來就整批停下，不會浪費額度。
-- `harness/` 的程式照實驗時的目錄寫：題目在 `testset/`（第一輪 12 份）與 `testset2/`（第二輪 24 份），輸出寫到 `out/`、`out2/`、`out_sonnet/`。`run_api.py` 跑第一輪，`extend.py` 跑第二輪與 Sonnet 複驗。
-- 模型輸出的原檔在 [`outputs/`](outputs/)（.tgz）。解開後放回 `out/`、`out2/`、`out_sonnet/`，不重跑也能用 `harness/report2.py` 重算全部數字。
-- 完整重跑約需 API 費用 25 美元左右，會隨模型價格而變。Haiku 5.5 預設會開自適應思考，要照 `run_api.py` 那樣在請求加上 `thinking: {"type": "disabled"}` 才是這次的條件（AMENDMENTS 第 4 條）。
+- Scoring needs `pip install opencc-python-reimplemented` (Simplified-to-Traditional conversion). Without it `score.py` runs without error, but explanations written in Simplified Chinese miss the Traditional keywords and the numbers come out slightly lower (e.g. Direct 76.2% instead of 76.4%). With it installed, running `report2.py` on the raw outputs in `outputs/` reproduces `results-round2.md` byte for byte (checked before publishing).
+- `run_api.py` first runs 4 calls as a check and stops the whole batch if answers can't be parsed, so it doesn't burn budget.
+- The scripts in `harness/` follow the layout used in the experiment: documents are in `testset/` (round 1, 12 documents) and `testset2/` (round 2, 24 documents), and outputs go to `out/`, `out2/` and `out_sonnet/`. `run_api.py` runs round 1; `extend.py` runs round 2 and the Sonnet check.
+- The raw model outputs are in [`outputs/`](outputs/) (.tgz). Unpack them back into `out/`, `out2/` and `out_sonnet/` and `harness/report2.py` recomputes every number without re-running anything.
+- A full re-run costs roughly 25 USD in API fees, depending on current prices. Haiku 5.5 turns on adaptive thinking by default; to match this experiment, add `thinking: {"type": "disabled"}` to the request, as `run_api.py` does (AMENDMENTS item 4).
 
-**檔案配置：**
+**Layout:**
 
-| 路徑 | 內容 |
+| Path | Contents |
 |---|---|
-| `PLAN.md` | 事前登記 |
-| `AMENDMENTS.md` | 登記後的改動與原因 |
-| `specs/` | 方法規格、題庫、聯想庫 |
-| `harness/` | 跑 API、算分、出報告 |
-| `testset/`、`testset2/` | 第一輪 12 份（A、B 開頭）與第二輪 24 份（C、D 開頭）題目與答案鍵，含出題說明 |
-| `results/` | `RESULT.md`（結論摘要）、`results-round2.md`、`results-round2.json` |
-| `validation_sample.json`、`judge_out/` | 算分檢查抽的 80 條與 Sonnet 的判定 |
-| `site/` | 互動頁的原始檔（`index.html`、`data.json`） |
-| `outputs/` | 模型原始輸出 |
+| `PLAN.md` | Pre-registration |
+| `AMENDMENTS.md` | Changes after registration, and why |
+| `specs/` | Method specs, question bank, association library |
+| `harness/` | API runner, scoring, report generation |
+| `testset/`, `testset2/` | Round 1 (12 documents, A and B) and round 2 (24 documents, C and D) with answer keys and the authoring brief |
+| `results/` | `RESULT.md` (summary, Chinese), `results-round2.md`, `results-round2.json` |
+| `validation_sample.json`, `judge_out/` | The 80 sampled items for the scoring check and Sonnet's judgements |
+| `site/` | Source of the interactive page (`index.html`, `data.json`) |
+| `outputs/` | Raw model outputs |
