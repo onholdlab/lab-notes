@@ -4,7 +4,7 @@
 
 ONHOLDLAB　2026-12-20
 
-[English](README.en.md)　｜　互動頁：[site/index.html](site/index.html)（開了 GitHub Pages 後可線上看）
+[English](README.md)　｜　互動頁：[site/index.html](site/index.html)（開了 GitHub Pages 後可線上看）
 
 這個 repo 記錄一個已經做完的實驗：用同一個模型、同樣的呼叫次數，比較我們自己想出來、用來「讓模型審文件審得更好」的三個做法，和最單純的「直接做」。
 

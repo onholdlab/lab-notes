@@ -2,7 +2,7 @@
 
 # 把使用者的原話轉述成紀錄時，哪個模型最不會「說過頭」
 
-ONHOLDLAB　2026-12-10　[English](README.en.md)
+ONHOLDLAB　2026-12-10　[English](README.md)
 
 ## 為什麼做這個
 

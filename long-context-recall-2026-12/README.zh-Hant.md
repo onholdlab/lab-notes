@@ -2,7 +2,7 @@
 
 # 長對話裡，AI 會不會忘掉使用者中途改過的要求
 
-ONHOLDLAB　2026-12-03　[English](README.en.md)
+ONHOLDLAB　2026-12-03　[English](README.md)
 
 ## 為什麼做這個
 
