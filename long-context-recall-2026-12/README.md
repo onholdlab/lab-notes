@@ -2,7 +2,7 @@ Web version: https://onholdlab.com/lab-notes/long-context-recall-2026-12/en/
 
 # In a long conversation, does AI forget requirements the user changed midway?
 
-ONHOLDLAB, 2026-12-03, [繁體中文](README.md)
+ONHOLDLAB, 2026-12-03, [繁體中文](README.zh-Hant.md)
 
 ## Why
 

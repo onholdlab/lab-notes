@@ -4,7 +4,7 @@ Web version: https://onholdlab.com/lab-notes/llm-review-methods-2026-12/en/
 
 ONHOLDLAB, 2026-12-20
 
-[繁體中文](README.md) | Interactive page: [site/index.html](site/index.html) (viewable online once GitHub Pages is on)
+[繁體中文](README.zh-Hant.md) | Interactive page: [site/index.html](site/index.html) (viewable online once GitHub Pages is on)
 
 This repo documents a finished experiment. It compares three methods we came up with ourselves for making a model better at reviewing documents against the simplest baseline, "just ask directly", using the same model and the same number of calls.
 
