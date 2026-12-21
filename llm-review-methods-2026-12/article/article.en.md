@@ -1,4 +1,4 @@
-# I came up with three tricks to make AI review documents better. Tested properly, none beat just asking.
+# I tested three methods for making AI review documents better. At the same model and budget, none beat just asking.
 
 ONHOLDLAB, 2026-12
 

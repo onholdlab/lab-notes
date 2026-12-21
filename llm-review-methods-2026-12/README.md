@@ -6,7 +6,7 @@ ONHOLDLAB, 2026-12-20
 
 [繁體中文](README.zh-Hant.md) | Interactive page: [site/index.html](site/index.html) (viewable online once GitHub Pages is on)
 
-This repo documents a finished experiment. It compares three methods we came up with ourselves for making a model better at reviewing documents against the simplest baseline, "just ask directly", using the same model and the same number of calls.
+This repo documents a finished experiment. It compares three methods we designed ourselves for making a model better at reviewing documents against the simplest baseline, "just ask directly", using the same model and the same number of calls.
 
 The result is negative. None of the three methods (Question bank QB, Association library AL, Assertion scrutiny AS) caught more known problems than asking directly. This is not "comparable performance": under the thresholds fixed in advance, no method showed any gain. Details are under Results. The limits, which make the claim quite narrow, are under Limits. Please read them together.
 
