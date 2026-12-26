@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雨窗</title>
+<style>
+html,body{margin:0;height:100%;background:#040508}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;max-width:100%;max-height:100%}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script>
+(function(){
+'use strict';
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const C=160,R=54,N=C*R,CW=6,CH=10,T=6,TAU=Math.PI*2;
+const under=document.createElement('canvas');under.width=C;under.height=R;
+const uctx=under.getContext('2d'),uimg=uctx.createImageData(C,R);
+
+/* ---------- 工具 ---------- */
+const fr=x=>x-Math.floor(x);
+const h=n=>fr(Math.sin(n*127.1+311.7)*43758.5453);
+const cl=(x,a,b)=>x<a?a:x>b?b:x;
+const ss=(a,b,x)=>{x=cl((x-a)/(b-a),0,1);return x*x*(3-2*x);};
+const gs=x=>Math.exp(-x*x);
+function noise(x,y){
+  const i=Math.floor(x),j=Math.floor(y);let u=x-i,v=y-j;
+  u=u*u*(3-2*u);v=v*v*(3-2*v);
+  const q=(a,b)=>h(a*1.37+b*57.31+9);
+  return (q(i,j)*(1-u)+q(i+1,j)*u)*(1-v)+(q(i,j+1)*(1-u)+q(i+1,j+1)*u)*v;
+}
+
+/* ---------- 靜態資料 ---------- */
+const GLASS=0,FRAME=1,SILL=2,WALL=3,CURTAIN=4,CUP=5;
+const GL=114,GR=846,GT=20,GB=440;      // 玻璃範圍
+const LX=282,LY=212;                   // 路燈光源
+const base=new Float32Array(N*3),lampF=new Float32Array(N),fog0=new Float32Array(N);
+const mat=new Uint8Array(N),room=new Float32Array(N*3),roomG=new Array(N).fill('');
+const dith=new Float32Array(N),fogTex=new Float32Array(N),bead=new Array(N).fill('');
+const post=[];
+
+function cup(px,py,cx,dir,col){
+  const top=390,bot=462,dx=px-cx;
+  const e=(dx/45)*(dx/45)+((py-top)/11)*((py-top)/11);
+  if(e<1){
+    if(e>.6||py<top-6&&Math.abs(dx)>30)return [col[0]*.95,col[1]*.95,col[2]*.95,'='];
+    return [col[0]*.2,col[1]*.17,col[2]*.16,'~'];
+  }
+  if(py>=top&&py<bot){
+    const k=(py-top)/(bot-top),hw=45-15*k*k*k;
+    if(Math.abs(dx)<=hw){
+      const s=dx/hw,l=.2+.55*gs((s-dir*-.35)/.55)+.1*(1-k);
+      return [col[0]*l,col[1]*l,col[2]*l,''];
+    }
+  }
+  const hx=dx-dir*48,hy=py-420,d=Math.hypot(hx,hy*.95);
+  if(d<24&&d>12&&dx*dir>30)return [col[0]*.55,col[1]*.55,col[2]*.55,''];
+  const s=(dx/68)*(dx/68)+((py-466)/7)*((py-466)/7);
+  if(s<1)return [col[0]*.62,col[1]*.62,col[2]*.62,'='];
+  return null;
+}
+
+(function build(){
+  for(let r=0;r<R;r++)for(let c=0;c<C;c++){
+    const i=r*C+c,k=i*3,px=c*CW+3,py=r*CH+5;
+    dith[i]=h(i*1.91+3)-.5;
+    fogTex[i]=noise(px/70,py/80)*.6+noise(px/19,py/26)*.4;
+    /* 窗外 */
+    let a=.018+.03*py/340,b=.032+.045*py/340,d=.065+.07*py/340;
+    if(py<345){
+      const bi=Math.floor((px+20)/76),bx=fr((px+20)/76)*76;
+      const top=165+h(bi+40)*105;
+      if(py>top){
+        a=.018;b=.027;d=.048;
+        const wx=Math.floor(bx/18),wy=Math.floor((py-top)/20);
+        if(bx%18<7&&(py-top)%20<10&&py>top+14&&py<318&&h(bi*91+wx*13+wy*7)>.86){a=.26;b=.17;d=.07;}
+      }
+    }else{
+      const q=(py-345)/95;
+      a=.025+.02*q;b=.038+.025*q;d=.062+.03*q;
+      if(py<355){a=.06;b=.075;d=.1;}
+    }
+    const dx=px-LX,dy=py-LY,dist=Math.hypot(dx,dy);
+    let L=.95/(1+Math.pow(dist/26,2))+.16*gs(dist/120);
+    if(dy>0)L+=.42*ss(0,.5,1-Math.abs(dx)/(24+.52*dy))*Math.exp(-dy/210);
+    L+=.58*gs(Math.hypot(dx/115,(py-408)/17));
+    lampF[i]=L;
+    base[k]=a+L;base[k+1]=b+L*.7;base[k+2]=d+L*.34;
+    /* 燈桿 */
+    let pg='';
+    if(c===40&&py>205&&py<415)pg='|';
+    if(r===19&&c>=40&&c<=47)pg=c===40?'/':'=';
+    if(r===20&&c>=44&&c<=49)pg=(c===44?'/':c===49?'\\':'#');
+    if(r===41&&c>=39&&c<=41)pg='#';
+    if(pg)post.push([i,pg]);
+
+    /* 霧：擦開的一塊 */
+    const ang=Math.atan2(py-290,px-298);
+    const e=Math.hypot((px-298)/172,(py-290)/128)+.15*(noise(ang*3+20,3)-.5)+.12*(noise(px/16,py/30)-.5);
+    fog0[i]=.07+.9*ss(.88,1.04,e);
+    const hb=h(i*3.17+77);
+    if(hb<.05)bead[i]=".,'o`:"[Math.floor(h(i*5.3)*6)];
+    if(e>.9&&e<1.03&&h(i*2.3)>.62)bead[i]=".:o'"[Math.floor(h(i*7.7)*4)];
+
+    /* 室內 */
+    const warm=gs(Math.hypot((px-690)/430,(py-600)/260));
+    let m=GLASS,col=[0,0,0],g='';
+    if(py>=486){
+      m=WALL;const n=noise(px/40,py/9);
+      col=[.03+.15*warm*(.6+n*.5),.025+.085*warm*(.6+n*.5),.03+.04*warm];
+      if(py<497){col=[.12+.42*warm,.085+.25*warm,.07+.11*warm];g='=';}
+    }else if(py>=GB){
+      m=SILL;const n=noise(px/55,py/7);
+      const l=(.45+.65*n)*(.6+.4*(py-GB)/46);
+      let sh=1-.65*gs(Math.hypot((px-608)/68,(py-474)/9))-.65*gs(Math.hypot((px-760)/68,(py-474)/9));
+      sh=cl(sh,.2,1);
+      col=[(.07+.4*warm)*l*sh,(.055+.24*warm)*l*sh,(.055+.12*warm)*l*sh];
+      if(n>.6)g='-';
+    }else if(px<GL||px>GR||py<GT||(px>468&&px<492)||(py>100&&py<120)){
+      m=FRAME;
+      let l=.55+.35*noise(px/9,py/70);
+      if(px>468&&px<492)l*=px<474||px>486?1.5:.75;
+      if(py>100&&py<120)l*=py<110?1.35:.7;
+      col=[(.07+.24*warm)*l,(.06+.15*warm)*l,(.065+.075*warm)*l];
+      g=(px>468&&px<492)?(px<474||px>486?'|':'H'):(py<GT||py>100&&py<120)?'=':'|';
+    }
+    for(const s of [-1,1]){
+      const x=s<0?px:960-px,q=1-py/540;
+      const edge=66+100*q*q+4*Math.sin(py*.03+s);
+      if(x<edge&&py<530){
+        m=CURTAIN;
+        const u=x/edge,f=Math.sin(u*25+Math.sin(py*.012)*.8);
+        const l=(.35+.65*Math.pow(.5+.5*f,1.6))*(u>.93?1.4:1);
+        const w=s>0?1:.35;
+        col=[(.075+w*.17*(1-q*.65))*l,(.035+w*.055*(1-q*.65))*l,(.055+w*.04*(1-q*.65))*l];
+        g=f>.75?'|':f>.1?'!':f>-.55?':':'.';
+      }
+    }
+    const cu=cup(px,py,608,-1,[1,.63,.34])||cup(px,py,760,1,[.62,.74,.88]);
+    if(cu){m=CUP;col=cu;g=cu[3];}
+    mat[i]=m;room[k]=col[0];room[k+1]=col[1];room[k+2]=col[2];roomG[i]=g;
+  }
+})();
+
+/* 雨絲、玻璃水珠、濺點 */
+const rain=[];
+for(let n=0;n<210;n++){
+  const z=h(n+500);
+  rain.push({x:h(n+900)*880+90,y:h(n+1300),k:7+Math.floor(z*6),len:1+Math.floor(z*3.4),a:.35+.65*z});
+}
+const runs=[];
+for(let n=0;n<48;n++){
+  const w=n<11;
+  runs.push({x:w?165+n*26+h(n)*14:122+h(n+60)*718,y:w?385+h(n+9)*18:115+h(n+120)*210,
+    L:w?70:130+h(n+180)*250,p:h(n+240),s:h(n+300)*9,b:h(n+360)});
+}
+const hits=[];
+for(let n=0;n<110;n++)hits.push({c:Math.floor(20+h(n+700)*121),r:Math.floor(2+h(n+810)*42),p:h(n+930)});
+const splash=[];
+for(let n=0;n<80;n++)splash.push({c:Math.floor(20+h(n+1700)*121),r:36+Math.floor(h(n+1810)*8),p:h(n+1930)});
+
+/* ---------- 車：靠近、遲疑、離開 ---------- */
+const keys=[[.3,1400,-520],[2.85,392,-34],[3.75,360,-42],[5.6,-420,-620]];
+function carX(t){
+  if(t<=keys[0][0])return 1400;
+  for(let i=0;i<3;i++){
+    const a=keys[i],b=keys[i+1];
+    if(t<=b[0]){
+      const d=b[0]-a[0],u=(t-a[0])/d,u2=u*u,u3=u2*u;
+      return (2*u3-3*u2+1)*a[1]+(u3-2*u2+u)*d*a[2]+(3*u2-2*u3)*b[1]+(u3-u2)*d*b[2];
+    }
+  }
+  return -420;
+}
+function carAt(u,v){ // 車頭朝左；回傳 0 無、1 車身、2 車窗、3 車輪、4 上緣
+  if(Math.hypot(Math.abs(u)-58,v-11)<13)return 3;
+  if(v>=9&&v<38&&u>-96+(v>30?8:0)&&u<96-(v>30?4:0))return v>30?4:1;
+  if(v>=38&&v<62){
+    const q=(v-38)/24,l=-52+30*q,r=70-22*q;
+    if(u>l&&u<r){
+      if(v>53)return 4;
+      return (u<l+7||u>r-7||Math.abs(u-8)<4)?1:2;
+    }
+  }
+  return 0;
+}
+
+/* ---------- 每格緩衝 ---------- */
+const O=new Float32Array(N*3),B=new Float32Array(N*3),tmp=new Float32Array(N*3);
+const F=new Float32Array(N*3),fog=new Float32Array(N);
+const og=new Array(N),fg=new Array(N);
+
+function blur(src,dst,rx,ry){
+  for(let r=0;r<R;r++)for(let q=0;q<3;q++){
+    let s=0;const o=r*C;
+    for(let x=-rx;x<=rx;x++)s+=src[(o+cl(x,0,C-1))*3+q];
+    for(let c=0;c<C;c++){
+      tmp[(o+c)*3+q]=s/(2*rx+1);
+      s+=src[(o+Math.min(C-1,c+rx+1))*3+q]-src[(o+Math.max(0,c-rx))*3+q];
+    }
+  }
+  for(let c=0;c<C;c++)for(let q=0;q<3;q++){
+    let s=0;
+    for(let y=-ry;y<=ry;y++)s+=tmp[(cl(y,0,R-1)*C+c)*3+q];
+    for(let r=0;r<R;r++){
+      dst[(r*C+c)*3+q]=s/(2*ry+1);
+      s+=tmp[(Math.min(R-1,r+ry+1)*C+c)*3+q]-tmp[(Math.max(0,r-ry)*C+c)*3+q];
+    }
+  }
+}
+function add(a,i,r,g,b){i*=3;a[i]+=r;a[i+1]+=g;a[i+2]+=b;}
+
+const RAMP=" .,:;-~=+*xo%#@";
+const FOGR=" ..::;;~++=xo%#";
+const colorCache=new Map();
+function css(r,g,b){
+  r=Math.min(31,r*31.99|0);g=Math.min(31,g*31.99|0);b=Math.min(31,b*31.99|0);
+  const k=r<<10|g<<5|b;let s=colorCache.get(k);
+  if(!s){s='rgb('+(r*255/31|0)+','+(g*255/31|0)+','+(b*255/31|0)+')';colorCache.set(k,s);}
+  return s;
+}
+
+function draw(time){
+  const t=((time%T)+T)%T,ph=t/T;
+  O.set(base);og.fill('');fg.fill('');fog.set(fog0);
+
+  /* 車與車燈 */
+  const cx=carX(t),hx=cx-98,tx=cx+97;
+  const env=ss(.1,.7,t)*(1-ss(5.35,5.7,t));
+  const brake=.4+.6*ss(1.7,2.5,t)*(1-ss(3.65,3.95,t));
+  if(env>0)for(let r=14;r<45;r++)for(let c=17;c<143;c++){
+    const i=r*C+c,px=c*CW+3,py=r*CH+5;
+    const part=carAt(px-cx,402-py);
+    if(part){
+      const k=i*3,li=.4*gs((px-LX)/150);
+      const v=part===1?.13:part===4?.24:part===3?.035:.05;
+      const w=part===4?1:part===1?.4:.12;
+      O[k]=v*.72+li*w;O[k+1]=v*.9+li*w*.7;O[k+2]=v*1.3+li*w*.38;
+      og[i]=part===3?'@':part===2?'/':part===4?'=':'#';
+    }
+    const dx=px-hx,dy=py-376,d=Math.hypot(dx,dy*1.15);
+    let l=1.35/(1+Math.pow(d/15,2))*gs(d/170);
+    if(dx<0)l+=.62*Math.exp(dx/150)*gs((dy-6)/(12-dx*.13));
+    if(py>400)l+=.42*gs(dx/24)*(.65+.35*Math.sin(py*.9+TAU*6*ph));
+    l*=env;add(O,i,l,l*.91,l*.7);
+    const ex=px-tx,e=Math.hypot(ex,(py-375)*1.15);
+    let s=1.15/(1+Math.pow(e/13,2))*gs(e/130);
+    if(py>400)s+=.45*gs(ex/19)*(.65+.35*Math.sin(py*.8-TAU*5*ph));
+    s*=brake*env;add(O,i,s,s*.13,s*.09);
+    if(d<8||e<8)og[i]='@';
+  }
+
+  /* 濕路面的倒影 */
+  for(let r=40;r<44;r++)for(let c=20;c<141;c++){
+    const px=c*CW+3,w=Math.sin(r*2.1+TAU*4*ph)*6;
+    const l=.32*gs((px-LX-w)/22)*(.6+.4*Math.sin(c*1.3+r*3+TAU*5*ph));
+    add(O,r*C+c,l,l*.68,l*.3);
+  }
+  for(const p of post){
+    const k=p[0]*3,lit=p[1]==='#'&&p[0]<30*C;
+    O[k]=lit?1:.3;O[k+1]=lit?.8:.23;O[k+2]=lit?.46:.17;og[p[0]]=p[1];
+  }
+
+  /* 雨 */
+  for(const q of rain){
+    const y=fr(q.y+q.k*ph)*R;
+    for(let j=0;j<q.len;j++){
+      const r=Math.floor(y)-j;if(r<0||r>43)continue;
+      const xx=(q.x-r*1.7)/CW,c=Math.floor(xx);if(c<0||c>=C)continue;
+      const i=r*C+c,k=i*3,light=Math.max(O[k],O[k+1]);
+      const a=q.a*(1-j*.2)*(.12+.55*Math.min(.8,light));
+      add(O,i,a*.85,a*.95,a*1.1);
+      og[i]=fr(xx)<.28?'/':'|';
+    }
+  }
+  for(const q of splash){
+    const p=fr(ph*3+q.p);if(p>.16)continue;
+    const i=q.r*C+q.c,a=(.1+.5*Math.min(1,O[i*3]))*(1-p/.16);
+    add(O,i,a,a,a*1.05);og[i]=p<.05?"'":'-';
+    if(p>.05){
+      add(O,i-1,a*.6,a*.6,a*.65);add(O,i+1,a*.6,a*.6,a*.65);
+      og[i-1]='(';og[i+1]=')';
+    }
+  }
+
+  blur(O,B,5,3);blur(B,B,4,2);
+
+  /* 水珠下滑，在霧上劃出痕跡 */
+  const marks=[];
+  for(const q of runs){
+    const p=fr(ph+q.p),u=cl((p-.14)/.56,0,1);
+    const g=u+.9*Math.sin(TAU*3*u)/(TAU*3),y=q.y+q.L*g;
+    const al=ss(0,.1,p)*(1-ss(.76,1,p));
+    const hr=Math.floor(y/CH),r0=Math.floor(q.y/CH);
+    for(let r=r0;r<=hr&&r<44;r++){
+      const c=Math.floor((q.x+5*Math.sin(r*.31+q.s))/CW),i=r*C+c;
+      if(c<0||c>=C||mat[i]!==GLASS)continue;
+      const near=1-(hr-r)/Math.max(8,hr-r0+1);
+      fog[i]*=1-al*(.3+.55*near);
+      marks.push([i,r===hr?1:r===hr-1?.5:.16*near,al,r===hr?(q.b>.5?'O':'o'):near>.75?'|':h(i+q.s)>.5?':':'.']);
+    }
+  }
+
+  /* 合成 */
+  for(let i=0;i<N;i++){
+    const k=i*3,m=mat[i];
+    if(m===GLASS){
+      const f=fog[i],n=fogTex[i],z=.55+.8*n;
+      F[k]=O[k]*(1-f)+(B[k]*1.05*z+.034*z)*f;
+      F[k+1]=O[k+1]*(1-f)+(B[k+1]*1.05*z+.05*z)*f;
+      F[k+2]=O[k+2]*(1-f)+(B[k+2]*1.1*z+.074*z)*f;
+      if(f<.5)fg[i]=og[i];
+      if(bead[i]){
+        const w=f<.5?.7:1;
+        F[k]+=B[k]*.65*w+.055;F[k+1]+=B[k+1]*.65*w+.07;F[k+2]+=B[k+2]*.7*w+.09;
+        if(!fg[i])fg[i]=bead[i];
+      }
+    }else{
+      const q=m===SILL?.55:m===FRAME?.32:m===CUP?.28:m===CURTAIN?.2:.1;
+      const src=(m===SILL||m===WALL||m===CUP)?(41*C+i%C)*3:k;
+      F[k]=room[k]+B[src]*q;F[k+1]=room[k+1]+B[src+1]*q;F[k+2]=room[k+2]+B[src+2]*q;
+      fg[i]=roomG[i];
+    }
+  }
+  for(const q of marks){
+    const i=q[0],k=i*3,a=q[1]*q[2];
+    F[k]+=a*(.24+B[k]*1.3);F[k+1]+=a*(.31+B[k+1]*1.3);F[k+2]+=a*(.4+B[k+2]*1.3);
+    if(q[2]>.15)fg[i]=q[3];
+  }
+  for(const q of hits){
+    const p=fr(ph*2+q.p),i=q.r*C+q.c;if(p>.13||mat[i]!==GLASS)continue;
+    const a=1-p/.13,k=i*3;
+    F[k]+=a*(.13+B[k]*.6);F[k+1]+=a*(.17+B[k+1]*.6);F[k+2]+=a*(.22+B[k+2]*.6);
+    fg[i]=p<.035?'*':p<.08?'o':'.';
+  }
+
+  /* 其中一杯的熱氣 */
+  for(let s=0;s<3;s++)for(let r=20;r<38;r++){
+    const y=r*CH+5,up=(380-y)/180;
+    const w=y*.036+TAU*2*ph+s*2.1;
+    const x=608+(s-1)*(13+up*9)+Math.sin(w)*(4+17*up);
+    const a=.5*(1-up)*ss(0,.12,up+.06)*(.45+.55*Math.sin(y*.055+TAU*3*ph+s*1.9));
+    if(a<.025)continue;
+    const c=Math.floor(x/CW),i=r*C+c,sl=Math.cos(w);
+    add(F,i,a,a*.86,a*.7);
+    fg[i]=sl>.55?'\\':sl<-.55?'/':Math.sin(w)>0?')':'(';
+    add(F,i-1,a*.22,a*.2,a*.17);add(F,i+1,a*.22,a*.2,a*.17);
+  }
+
+  /* 底層柔光 */
+  const D=uimg.data;
+  for(let i=0;i<N;i++){
+    const k=i*3,x=(i%C)/C-.5,y=Math.floor(i/C)/R-.5;
+    const v=1-.65*ss(.35,.75,Math.hypot(x,y));
+    F[k]*=v;F[k+1]*=v;F[k+2]*=v;
+    D[i*4]=5+Math.min(1,F[k])*112;
+    D[i*4+1]=6+Math.min(1,F[k+1])*108;
+    D[i*4+2]=11+Math.min(1,F[k+2])*112;
+    D[i*4+3]=255;
+  }
+  uctx.putImageData(uimg,0,0);
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.globalAlpha=1;ctx.imageSmoothingEnabled=true;
+  ctx.drawImage(under,0,0,960,540);
+
+  /* 字元 */
+  ctx.font='bold 10px Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",monospace';
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  let last='';
+  for(let i=0;i<N;i++){
+    const k=i*3,r=F[k],g=F[k+1],b=F[k+2],v=Math.max(r,g,b);
+    if(v<.012)continue;
+    const p=Math.pow(Math.min(1,v),.6);
+    let ch=fg[i];
+    if(!ch){
+      const set=mat[i]===GLASS&&fog[i]>.5?FOGR:RAMP;
+      ch=set[cl(Math.round(p*14+dith[i]*1.3),0,14)];
+    }
+    if(ch===' ')continue;
+    const l=(.1+.9*p)/v,wh=Math.max(0,v-.9)*.35;
+    const col=css(Math.min(1,r*l+wh),Math.min(1,g*l+wh),Math.min(1,b*l+wh));
+    if(col!==last){ctx.fillStyle=col;last=col;}
+    ctx.fillText(ch,(i%C)*CW+3,Math.floor(i/C)*CH+5.5);
+  }
+}
+
+/* ---------- 播放 ---------- */
+let auto=true,start=null;
+window.renderAt=function(t){auto=false;draw(+t||0);}; // 外部指定時間後，畫面停在那一刻
+function loop(now){
+  if(!auto)return;
+  if(start===null)start=now;
+  draw(((now-start)/1000)%T);
+  requestAnimationFrame(loop);
+}
+draw(0);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>window</title>
+<style>
+html,body{margin:0;height:100%;background:#05070a}
+body{display:flex;align-items:center;justify-content:center;overflow:hidden}
+canvas{display:block;max-width:100vw;max-height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script>
+(() => {
+const W = 960, H = 540, CW = 6, CH = 10, C = 160, R = 54, N = C * R, T = 6, TAU = Math.PI * 2;
+const ctx = document.getElementById('c').getContext('2d');
+
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const grid = () => {
+  const g = mk(C, R).getContext('2d', { willReadFrequently: true });
+  g.setTransform(1 / CW, 0, 0, 1 / CH, 0, 0);
+  return g;
+};
+const gOut = grid(), gIn = grid();
+const small1 = mk(240, 135).getContext('2d'), small2 = mk(96, 54).getContext('2d');
+
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const smooth = (a, b, x) => { const u = clamp((x - a) / (b - a)); return u * u * (3 - 2 * u); };
+const fract = x => x - Math.floor(x);
+
+/* ---------- 字模 ---------- */
+const RAMP = " .`:;~=+ox*X%#@";
+const masks = {};
+(() => {
+  const g = mk(CW, CH).getContext('2d', { willReadFrequently: true });
+  g.font = "bold 10px Menlo, Consolas, 'DejaVu Sans Mono', 'Courier New', monospace";
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillStyle = '#fff';
+  for (const ch of new Set(RAMP + "|/\\-_=()'.,:oO0~`\"!")) {
+    g.clearRect(0, 0, CW, CH);
+    g.fillText(ch, CW / 2, 8);
+    const d = g.getImageData(0, 0, CW, CH).data, m = new Float32Array(CW * CH);
+    for (let i = 0; i < m.length; i++) m[i] = Math.min(1, d[i * 4 + 3] / 255 * 1.25);
+    masks[ch] = m;
+  }
+})();
+
+/* ---------- 固定資料 ---------- */
+const jitter = new Float32Array(N), fogBase = new Float32Array(N);
+for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+  const i = r * C + c, x = c * CW + 3, y = r * CH + 5;
+  jitter[i] = hash(i + 9) - 0.5;
+  const n = Math.sin(x * .021 + y * .013) + Math.sin(x * .011 - y * .037 + 2) + Math.sin(x * .047 + y * .029 + 4);
+  let f = .66 + .2 * smooth(100, 390, y) + n * .045;
+  // 有人用手擦開的一塊玻璃
+  const a = Math.atan2(y - 265, x - 395);
+  const d = Math.hypot((x - 395) / 198, (y - 265) / 122) + .05 * Math.sin(a * 5 + 1) + .03 * Math.sin(a * 11);
+  f *= 1 - .93 * smooth(1.1, .88, d);
+  fogBase[i] = f;
+}
+
+const runners = [];
+for (let k = 0; k < 32; k++) {
+  const h = j => hash(k * 17 + j + 500);
+  const r0 = Math.floor(h(1) * 13), r1 = h(2) < .7 ? 41 : 20 + Math.floor(h(2) * 18);
+  const x0 = 16 + (k + h(3) * .9) / 32 * 128, xs = [], ps = [];
+  let sum = 0;
+  for (let r = r0; r <= r1; r++) {
+    sum += .22 + 3.2 * Math.pow(hash(k * 97 + r * 3.1), 5);
+    ps.push(sum);
+    xs.push(x0 + 1.5 * Math.sin(r * .21 + h(4) * 6) + .9 * Math.sin(r * .47 + h(5) * 6));
+  }
+  const dur = .32 + h(6) * .36;
+  runners.push({ r0, r1, xs, ps: ps.map(p => p / sum * dur), off: h(7), amp: .65 + h(8) * .35 });
+}
+
+const beads = [];
+for (let k = 0; k < 760; k++) {
+  const c = 15 + Math.floor(hash(k + 2000) * 130), r = 2 + Math.floor(hash(k + 3000) * 37);
+  const i = r * C + c;
+  if (fogBase[i] < .3 && hash(k + 4000) > .4) continue;
+  beads.push({ i, off: hash(k + 5000), size: Math.pow(hash(k + 6000), 2.2) });
+}
+for (let k = 0; k < 44; k++) { // 擦痕下緣積的水珠
+  const a = .25 + k / 43 * (Math.PI - .5);
+  const c = Math.round((395 + Math.cos(a) * 200) / CW), r = Math.floor((265 + Math.sin(a) * 119) / CH);
+  beads.push({ i: r * C + c, off: hash(k + 7000), size: .35 + hash(k + 7100) * .6 });
+}
+
+const rain = [];
+for (let k = 0; k < 170; k++) rain.push({
+  x: 10 + hash(k + 8000) * 150, off: hash(k + 8200),
+  n: 7 + Math.floor(hash(k + 8400) * 6), len: 2 + Math.floor(hash(k + 8600) * 4), a: .4 + .6 * hash(k + 8800)
+});
+
+/* ---------- 畫圖工具 ---------- */
+function glow(g, x, y, r, rgb, a) {
+  const q = g.createRadialGradient(x, y, 0, x, y, r);
+  q.addColorStop(0, `rgba(${rgb},${a})`);
+  q.addColorStop(.35, `rgba(${rgb},${a * .38})`);
+  q.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = q; g.fillRect(x - r, y - r, r * 2, r * 2);
+}
+function poly(g, pts, fill) {
+  g.fillStyle = fill; g.beginPath();
+  pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+  g.closePath(); g.fill();
+}
+function ell(g, x, y, rx, ry, fill) {
+  g.fillStyle = fill; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, TAU); g.fill();
+}
+function lin(g, x0, y0, x1, y1, ...cs) {
+  const q = g.createLinearGradient(x0, y0, x1, y1);
+  cs.forEach((c, i) => q.addColorStop(i / (cs.length - 1), c));
+  return q;
+}
+
+/* ---------- 窗外 ---------- */
+const HOUSES = [[60,90,205],[150,70,165],[220,100,225],[320,84,180],[404,110,212],[514,70,150],[584,96,196],[680,84,232],[764,76,170],[840,80,215]];
+const LIT = [[172,196],[536,184],[536,228],[618,232],[786,206],[104,240]];
+function drawOutside(t, cx, env) {
+  const g = gOut, w = TAU * t / T;
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = lin(g, 0, 0, 0, 345, '#0a1626', '#142a3e', '#26465a'); g.fillRect(0, 0, W, H);
+  for (const [x, ww, y] of HOUSES) {
+    g.fillStyle = lin(g, 0, y, 0, 345, '#0c1a28', '#152937');
+    g.fillRect(x, y, ww, 345 - y);
+    g.fillRect(x + ww * .62, y - 18, 13, 20);
+  }
+  LIT.forEach(([x, y], k) => { g.fillStyle = k % 3 ? '#5a4a34' : '#7d5d33'; g.fillRect(x, y, 12, 18); });
+  g.fillStyle = '#34505e'; g.fillRect(0, 338, W, 9);
+  g.fillStyle = lin(g, 0, 347, 0, 410, '#1b303d', '#0d1a24'); g.fillRect(0, 347, W, 200);
+
+  // 路燈與它照亮的空地
+  g.globalCompositeOperation = 'lighter';
+  poly(g, [[322, 170], [348, 170], [510, 345], [225, 345]], lin(g, 0, 165, 0, 345, 'rgba(255,178,82,.42)', 'rgba(255,160,70,.13)'));
+  glow(g, 335, 166, 170, '255,165,75', .62);
+  g.save(); g.translate(385, 342); g.scale(1, .16); glow(g, 0, 0, 185, '255,178,90', .95); g.restore();
+  for (let y = 352; y < 400; y += 7) {
+    const ww = 34 + (y - 350) * .5 + 12 * Math.sin(y * .7 + w * 3), dx = 9 * Math.sin(y * .5 - w * 4);
+    g.fillStyle = `rgba(255,165,75,${.36 - (y - 350) * .004})`;
+    g.fillRect(338 + dx - ww / 2, y, ww, 5);
+  }
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = '#050a10';
+  g.fillRect(279, 152, 8, 193); g.fillRect(279, 150, 62, 7); g.fillRect(273, 332, 20, 13);
+  g.fillStyle = '#ffe9b8'; g.fillRect(323, 157, 25, 11);
+  // 空長椅
+  g.fillStyle = '#060a0f';
+  g.fillRect(404, 296, 108, 7); g.fillRect(404, 308, 108, 6);
+  g.fillRect(398, 322, 120, 8);
+  g.fillRect(408, 296, 7, 49); g.fillRect(501, 296, 7, 49);
+
+  // 車：來了，慢下來，又走了
+  if (cx > -420 && cx < 1380) {
+    const y = 386;
+    g.globalCompositeOperation = 'lighter';
+    poly(g, [[cx + 98, y - 30], [cx + 390, y - 66], [cx + 390, y + 12]],
+      lin(g, cx + 98, 0, cx + 390, 0, 'rgba(215,235,255,.6)', 'rgba(170,210,255,0)'));
+    g.globalCompositeOperation = 'source-over';
+    poly(g, [[cx - 102, y - 6], [cx - 104, y - 34], [cx - 70, y - 42], [cx - 42, y - 68], [cx + 28, y - 68], [cx + 58, y - 42], [cx + 98, y - 34], [cx + 104, y - 6]], '#070d14');
+    poly(g, [[cx - 54, y - 43], [cx - 35, y - 61], [cx - 8, y - 61], [cx - 8, y - 43]], '#273e4c');
+    poly(g, [[cx + 1, y - 43], [cx + 1, y - 61], [cx + 24, y - 61], [cx + 44, y - 43]], '#273e4c');
+    g.fillStyle = '#3d5663'; g.fillRect(cx - 40, y - 71, 66, 5);
+    ell(g, cx - 62, y - 3, 17, 14, '#020406'); ell(g, cx + 62, y - 3, 17, 14, '#020406');
+    g.fillStyle = '#fff'; g.fillRect(cx + 91, y - 34, 13, 11);
+    const brake = .55 + .45 * env;
+    g.fillStyle = `rgb(${Math.round(150 + 105 * brake)},38,30)`; g.fillRect(cx - 105, y - 35, 12, 11);
+    g.globalCompositeOperation = 'lighter';
+    glow(g, cx + 99, y - 28, 105, '205,228,255', .85);
+    glow(g, cx - 101, y - 28, 72, '255,45,30', .7 * brake);
+    g.globalCompositeOperation = 'source-over';
+  }
+}
+
+/* ---------- 屋內 ---------- */
+function cup(g, x, side, warm) { // side：杯把方向
+  const y = 392;
+  ell(g, x, 456, 56, 9, warm ? '#8b6a4c' : '#66605c');
+  ell(g, x, 453, 40, 5, '#3a2b22');
+  g.strokeStyle = warm ? '#a98563' : '#7f7b78'; g.lineWidth = 9;
+  g.beginPath(); g.ellipse(x + side * 40, y + 25, 17, 15, 0, 0, TAU); g.stroke();
+  const near = warm ? '#ffd9a4' : '#d8c3a8', far = warm ? '#6a4a38' : '#4b4a50';
+  g.fillStyle = side < 0 ? lin(g, x - 40, 0, x + 40, 0, far, '#a98263', near) : lin(g, x - 40, 0, x + 40, 0, near, '#8e7e72', far);
+  g.beginPath(); g.moveTo(x - 40, y);
+  g.bezierCurveTo(x - 38, y + 42, x - 26, y + 60, x - 18, y + 61);
+  g.lineTo(x + 18, y + 61);
+  g.bezierCurveTo(x + 26, y + 60, x + 38, y + 42, x + 40, y); g.fill();
+  ell(g, x, y, 41, 9, warm ? '#ffe2b8' : '#c9bba9');
+  ell(g, x, y + 1, 31, 5, warm ? '#6b3517' : '#39383c');
+}
+function drawInside(t, cx, env, fl) {
+  const g = gIn, w = TAU * t / T;
+  g.globalCompositeOperation = 'source-over';
+  g.clearRect(0, 0, W, H);
+  // 窗框
+  g.fillStyle = '#26282d';
+  g.fillRect(0, 0, W, 16); g.fillRect(0, 0, 92, 410); g.fillRect(868, 0, 92, 410);
+  g.fillRect(598, 0, 26, 410); g.fillRect(80, 90, 800, 13); g.fillRect(80, 391, 800, 18);
+  g.fillStyle = '#4a4d52';
+  g.fillRect(84, 16, 7, 376); g.fillRect(618, 16, 6, 376); g.fillRect(80, 390, 800, 6);
+  // 窗台
+  g.fillStyle = lin(g, 0, 409, 0, 470, '#30241e', '#47332a'); g.fillRect(0, 409, W, 61);
+  g.fillStyle = '#684a35'; g.fillRect(0, 470, W, 10);
+  g.fillStyle = '#2d211c'; g.fillRect(0, 480, W, 12);
+  g.fillStyle = lin(g, 0, 492, 0, 540, '#17110f', '#0a0808'); g.fillRect(0, 492, W, 48);
+
+  g.globalCompositeOperation = 'source-atop';
+  glow(g, 755, 412, 410, '255,148,62', .78 * fl);
+  // 車燈掃進屋裡
+  if (env > .01) {
+    const px = 480 + (475 - cx) * .55;
+    g.save(); g.translate(px, 440); g.scale(1, .22); glow(g, 0, 0, 430, '176,212,240', .72 * env); g.restore();
+    const dx = (611 - cx) * .35;
+    poly(g, [[598, 409], [624, 409], [636 + dx, 470], [596 + dx, 470]], `rgba(10,9,12,${.62 * env})`);
+  }
+  g.globalCompositeOperation = 'source-over';
+  // 燭光暈
+  glow(g, 755, 376, 175, '255,145,55', .5 * fl);
+  // 影子
+  g.save(); g.globalAlpha = .55;
+  ell(g, 610, 461, 62, 7, '#120b09'); ell(g, 890, 461, 58, 7, '#120b09');
+  g.restore();
+  cup(g, 660, -1, true);
+  cup(g, 850, 1, false);
+  // 快燒完的蠟燭
+  ell(g, 755, 456, 33, 8, '#9b7043');
+  g.fillStyle = lin(g, 0, 404, 0, 456, '#ffe0a0', '#c98c50', '#8d5c38'); g.fillRect(742, 407, 27, 47);
+  g.fillRect(738, 418, 8, 23);
+  const sway = 2.4 * Math.sin(w * 3) + 1.3 * Math.sin(w * 7 + 1), hgt = 34 + 3 * Math.sin(w * 5);
+  g.fillStyle = lin(g, 0, 405 - hgt, 0, 406, '#ffb347', '#fff6cf', '#ffc25a');
+  g.beginPath(); g.moveTo(755 + sway, 405 - hgt);
+  g.quadraticCurveTo(770, 394, 755, 407); g.quadraticCurveTo(740, 394, 755 + sway, 405 - hgt); g.fill();
+  // 窗簾
+  const cloth = (a, b, edge) => {
+    for (let x = a; x < b; x += 6) {
+      const d = Math.abs(x - edge), s = .5 + .5 * Math.sin(x * .21 + .5 * Math.sin(w + x * .02));
+      const lit = (edge > 480 ? .26 : .06) + .3 * env * (d < 30 ? 1 : .35);
+      g.fillStyle = `rgb(${Math.round(30 + s * 48 + lit * 75)},${Math.round(20 + s * 24 + lit * 55)},${Math.round(28 + s * 27 + lit * 50)})`;
+      g.fillRect(x, 0, 6, 540);
+    }
+  };
+  cloth(0, 72, 72); cloth(906, 960, 906);
+}
+
+/* ---------- 緩衝 ---------- */
+const O = new Float32Array(N * 3), B = new Float32Array(N * 3), tmp = new Float32Array(N * 3);
+const P = new Float32Array(N * 3), L = new Float32Array(N), fog = new Float32Array(N), wet = new Float32Array(N);
+const glyph = new Array(N), inside = new Uint8Array(N);
+const frame = ctx.createImageData(W, H), px = frame.data;
+for (let i = 3; i < px.length; i += 4) px[i] = 255;
+
+function blur(src, dst) {
+  dst.set(src);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) for (let k = 0; k < 3; k++) {
+      let s = 0;
+      for (let d = -3; d <= 3; d++) s += dst[(r * C + clamp(c + d, 0, C - 1)) * 3 + k];
+      tmp[(r * C + c) * 3 + k] = s / 7;
+    }
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) for (let k = 0; k < 3; k++) {
+      let s = 0;
+      for (let d = -2; d <= 2; d++) s += tmp[(clamp(r + d, 0, R - 1) * C + c) * 3 + k];
+      dst[(r * C + c) * 3 + k] = s / 5;
+    }
+  }
+}
+function add(i, r, g, b, ch) {
+  P[i * 3] += r; P[i * 3 + 1] += g; P[i * 3 + 2] += b;
+  if (ch) glyph[i] = ch;
+}
+
+/* ---------- 主繪製 ---------- */
+function draw(time) {
+  const t = ((time % T) + T) % T, u = t / T, w = TAU * u;
+  const s = clamp((t - .35) / 5.3);
+  const cx = -450 + 1850 * (s + .84 * Math.sin(TAU * s) / TAU);
+  const env = Math.exp(-Math.pow((cx - 475) / 330, 2));
+  const fl = 1 + .06 * Math.sin(w * 5) + .04 * Math.sin(w * 11 + 1) + .03 * Math.sin(w * 17 + 2);
+
+  drawOutside(t, cx, env);
+  drawInside(t, cx, env, fl);
+  const od = gOut.getImageData(0, 0, C, R).data, id = gIn.getImageData(0, 0, C, R).data;
+  for (let i = 0; i < N; i++) {
+    for (let k = 0; k < 3; k++) O[i * 3 + k] = od[i * 4 + k] / 255;
+    glyph[i] = null; wet[i] = 0; inside[i] = 0;
+  }
+  blur(O, B);
+
+  // 水痕先擦掉霧氣
+  const marks = [];
+  for (const q of runners) {
+    const v = fract(u + q.off), fade = (1 - smooth(.82, 1, v)) * q.amp;
+    for (let j = 0; j < q.ps.length; j++) {
+      const age = v - q.ps[j];
+      if (age < 0) break;
+      const a = Math.exp(-age * 5.5) * fade, r = q.r0 + j, c = Math.round(q.xs[j]);
+      const i = r * C + c, head = j === q.ps.length - 1 || v < q.ps[j + 1];
+      wet[i] = Math.max(wet[i], a);
+      const slope = j ? c - Math.round(q.xs[j - 1]) : 0;
+      marks.push([i, a, head, slope, age, fade]);
+    }
+  }
+  for (let i = 0; i < N; i++) {
+    const f = fog[i] = fogBase[i] * (1 - .8 * wet[i]);
+    const j = i * 3, bl = B[j] * .3 + B[j + 1] * .59 + B[j + 2] * .11, m = .055 + bl * .16;
+    P[j]     = O[j]     * (1 - f) + (B[j]     * .92 + m * .72) * f;
+    P[j + 1] = O[j + 1] * (1 - f) + (B[j + 1] * .92 + m * 1.05) * f;
+    P[j + 2] = O[j + 2] * (1 - f) + (B[j + 2] * .92 + m * 1.25) * f;
+  }
+  // 窗外的雨絲，靠近光才看得見
+  for (const q of rain) {
+    const y = fract(q.off + u * q.n) * 60 - 6;
+    for (let k = 0; k < q.len; k++) {
+      const r = Math.floor(y) - k, c = Math.round(q.x - r * .12);
+      if (r < 0 || r >= 40 || c < 0 || c >= C) continue;
+      const i = r * C + c, j = i * 3, a = q.a * (1 - k / q.len) * (1 - fog[i] * .62);
+      add(i, a * (.07 + B[j] * .75), a * (.11 + B[j + 1] * .75), a * (.14 + B[j + 2] * .75), a > .25 ? (k < q.len - 1 ? '|' : ':') : null);
+    }
+  }
+  // 玻璃上的水珠
+  for (const b of beads) {
+    const v = fract(u + b.off), a = smooth(0, .3, v) * (1 - smooth(.9, 1, v)) * (1 - wet[b.i]);
+    if (a < .08) continue;
+    const z = b.size * (.5 + .5 * v), j = b.i * 3, e = a * (.35 + z);
+    add(b.i, e * (.09 + B[j] * 1.1), e * (.14 + B[j + 1] * 1.1), e * (.17 + B[j + 2] * 1.1),
+      z > .55 ? 'O' : z > .28 ? 'o' : z > .1 ? ':' : z > .03 ? ',' : '.');
+  }
+  // 滑落的雨滴
+  for (const [i, a, head, slope, age, fade] of marks) {
+    const j = i * 3;
+    if (head) {
+      add(i, fade * (.32 + B[j] * 1.3), fade * (.44 + B[j + 1] * 1.3), fade * (.5 + B[j + 2] * 1.3), '0');
+    } else if (a > .07) {
+      add(i, a * (.12 + B[j] * .8), a * (.2 + B[j + 1] * .8), a * (.25 + B[j + 2] * .8),
+        slope > 0 ? '\\' : slope < 0 ? '/' : age < .13 ? '|' : a > .25 ? '!' : ':');
+    }
+  }
+  // 疊上屋內
+  for (let i = 0; i < N; i++) {
+    const a = id[i * 4 + 3] / 255;
+    if (a > 0) for (let k = 0; k < 3; k++) P[i * 3 + k] = P[i * 3 + k] * (1 - a) + id[i * 4 + k] / 255 * a;
+    if (a > .72) { glyph[i] = null; inside[i] = 1; }
+  }
+  // 只有一杯在冒煙
+  for (let q = 0; q < 3; q++) for (let r = 24; r < 39; r++) {
+    const h = (39 - r) / 15, ph = r * .52 + w * 2 + q * 2.1;
+    const x = 110 + (q - 1) * 3 + Math.sin(ph) * (.5 + h * 2.3) + h * 1.5;
+    const a = Math.pow(1 - h, .8) * smooth(0, .12, h) * (.62 + .38 * Math.sin(r * .8 + w * 3 + q * 1.7)) * .5;
+    const i = r * C + Math.round(x);
+    if (a > .035) add(i, a, a * .8, a * .6, Math.cos(ph) > .35 ? '(' : Math.cos(ph) < -.35 ? ')' : '~');
+  }
+
+  for (let i = 0; i < N; i++) L[i] = P[i * 3] * .3 + P[i * 3 + 1] * .59 + P[i * 3 + 2] * .11;
+
+  // 逐格選字、上色
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+    const i = r * C + c, j = i * 3;
+    let ch = glyph[i];
+    if (!ch) {
+      if (c && r && c < C - 1 && r < R - 1 && (inside[i] || fog[i] < .3)) {
+        const gx = L[i + 1] - L[i - 1], gy = (L[i + C] - L[i - C]) * .7, ax = Math.abs(gx), ay = Math.abs(gy);
+        if (ax + ay > .19) ch = ax > ay * 2.2 ? '|' : ay > ax * 2.2 ? (L[i] > .4 ? '=' : '-') : gx * gy > 0 ? '/' : '\\';
+      }
+      if (!ch) ch = RAMP[Math.round(clamp(Math.pow(clamp(L[i]), .66) * 15 + jitter[i] * 1.3, 1, RAMP.length - 1))];
+    }
+    const m = masks[ch];
+    const vx = (c / (C - 1) - .5) * 2, vy = (r / (R - 1) - .5) * 2, vig = 1 - .34 * Math.pow(vx * vx * .6 + vy * vy * .5, 1.4);
+    const R0 = P[j] * 255 * vig, G0 = P[j + 1] * 255 * vig, B0 = P[j + 2] * 255 * vig;
+    for (let y = 0, k = 0; y < CH; y++) {
+      let o = ((r * CH + y) * W + c * CW) * 4;
+      for (let x = 0; x < CW; x++, k++, o += 4) {
+        const v = .44 + m[k] * 1.65;
+        px[o] = R0 * v + 2; px[o + 1] = G0 * v + 3; px[o + 2] = B0 * v + 6;
+      }
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.putImageData(frame, 0, 0);
+
+  // 柔光
+  small1.globalCompositeOperation = 'copy'; small1.drawImage(ctx.canvas, 0, 0, 240, 135);
+  small2.globalCompositeOperation = 'copy'; small2.drawImage(small1.canvas, 0, 0, 96, 54);
+  // 自乘一次，只留下亮部
+  small2.globalCompositeOperation = 'multiply'; small2.drawImage(small1.canvas, 0, 0, 96, 54);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .42;
+  ctx.drawImage(small2.canvas, 0, 0, W, H);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+}
+
+/* ---------- 播放 ---------- */
+let playing = true, start = null;
+window.renderAt = t => { playing = false; draw(+t || 0); };
+function tick(now) {
+  if (!playing) return;
+  if (start === null) start = now;
+  draw(((now - start) / 1000) % T);
+  requestAnimationFrame(tick);
+}
+draw(0);
+requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

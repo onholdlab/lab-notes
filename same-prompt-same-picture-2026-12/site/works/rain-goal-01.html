@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雨窗</title>
+<style>
+html,body{margin:0;height:100%;background:#030508}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;max-width:100%;max-height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script>
+(function(){
+"use strict";
+var ctx=document.getElementById("c").getContext("2d");
+var CW=8,RH=15,COLS=120,ROWS=36,N=COLS*ROWS,DUR=6,TAU=Math.PI*2,WIN=29;
+
+/* ---------- 工具 ---------- */
+function clamp(v,a,b){return v<a?a:v>b?b:v;}
+function smooth(a,b,v){v=clamp((v-a)/(b-a),0,1);return v*v*(3-2*v);}
+function gauss(x,y,cx,cy,sx,sy){
+  var a=(x-cx)/sx,b=(y-cy)/sy;return Math.exp(-(a*a+b*b));
+}
+function hash(a,b){
+  var h=Math.imul(a|0,374761393)+Math.imul(b|0,668265263)|0;
+  h=Math.imul(h^(h>>>13),1274126177);
+  h^=h>>>16;
+  return (h>>>0)/4294967296;
+}
+function noise(x,y){
+  var xi=Math.floor(x),yi=Math.floor(y),u=x-xi,v=y-yi;
+  u=u*u*(3-2*u);v=v*v*(3-2*v);
+  var a=hash(xi,yi),b=hash(xi+1,yi),c=hash(xi,yi+1),d=hash(xi+1,yi+1);
+  return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v;
+}
+
+/* ---------- 字元緩衝 ---------- */
+var ch=new Array(N),lum=new Float32Array(N),warm=new Float32Array(N),red=new Float32Array(N);
+var fogOn=new Uint8Array(N),prot=new Uint8Array(N);
+function put(i,c,l,w,r){ch[i]=c;lum[i]=l;warm[i]=w||0;red[i]=r||0;}
+function putAt(c,r,s,l,w,rd){
+  if(c>=0&&c<COLS&&r>=0&&r<ROWS)put(r*COLS+c,s,l,w,rd);
+}
+
+/* ---------- 手繪字元圖:空白為不透明內部,^ 為透明 ---------- */
+function sprite(s){
+  return s.split("\n").slice(1,-1).map(function(line){
+    return {s:line,a:line.search(/[^ ]/),b:line.length};
+  });
+}
+var CUP_UP=sprite(String.raw`
+   _____________
+  (  ~~~~~~~~~  )
+  |'-----------'|__
+  |             |  \
+  |             |__/
+   \           /
+    \__     __/
+ ______|___|______
+ \_______________/
+`);
+var CUP_DOWN=sprite(String.raw`
+       _____
+    __|_____|__
+   /           \
+  |             |__
+  |             |  \
+  |             |__/
+ _|_____________|_
+ \_______________/
+`);
+var CAR=sprite(String.raw`
+       ________
+     //   ||   \\
+  __//____||____\\____
+ /     -  ||     -    \
+@|  .--.  ||   .--.   |#
+[__/ () \_||__/ () \___]
+    '--'^^^^^^^'--'
+`);
+var HAND=sprite(String.raw`
+         __ __
+      __/  |  \
+     /  |  |  |__
+     |  |  |  |  \
+ _^^^|  |  |  |  |
+/ \^^|  |  |  |  |
+\  \^|           |
+ \  \|           |
+  \              |
+   \            /
+    \          /
+     |        |
+    /==========\
+`);
+
+/* ---------- 手的路徑(欄, 列) ---------- */
+var KEYS=[[0.1,116,46],[0.42,101,13],[0.62,82,11.5],[0.85,64,13],
+          [1.0,63,20],[1.2,82,20.5],[1.42,101,20],[1.75,118,46]];
+function handPos(t){
+  var k=KEYS,i=0;
+  if(t<=k[0][0])return[k[0][1],k[0][2]];
+  if(t>=k[7][0])return[k[7][1],k[7][2]];
+  while(t>k[i+1][0])i++;
+  var u=(t-k[i][0])/(k[i+1][0]-k[i][0]);
+  var a=k[Math.max(0,i-1)],b=k[i],c=k[i+1],d=k[Math.min(7,i+2)];
+  function cr(j){
+    var m1=(c[j]-a[j])*0.3,m2=(d[j]-b[j])*0.3,u2=u*u,u3=u2*u;
+    return (2*u3-3*u2+1)*b[j]+(u3-2*u2+u)*m1+(3*u2-2*u3)*c[j]+(u3-u2)*m2;
+  }
+  return[cr(1),cr(2)];
+}
+
+/* ---------- 固定資料 ---------- */
+var H1=new Float32Array(N),H2=new Float32Array(N),NS=new Float32Array(N);
+var pathDist=new Float32Array(N),wipeT=new Float32Array(N),inner=new Float32Array(N),old=new Float32Array(N);
+(function(){
+  var path=[],s,i,p;
+  for(s=0;s<=100;s++){
+    var tt=0.42+s*0.01;p=handPos(tt);
+    path.push([p[0]*CW+4,p[1]*RH+7,tt]);
+  }
+  for(i=0;i<N;i++){
+    var c=i%COLS,r=(i/COLS)|0,x=c*CW+4,y=r*RH+7,best=1e9,wt=99;
+    H1[i]=hash(c+11,r+71);H2[i]=hash(c+503,r+907);
+    NS[i]=noise(x/75,y/75)*0.65+noise(x/28+40,y/28+9)*0.35;
+    for(s=0;s<path.length;s++){
+      var d=Math.hypot(x-path[s][0],y-path[s][1]);
+      if(d<best)best=d;
+      if(d<74&&wt===99)wt=path[s][2];
+    }
+    pathDist[i]=best+(NS[i]-0.5)*18;
+    wipeT[i]=wt===99?1:wt;
+    inner[i]=1-Math.hypot((x-640)/290,(y-255)/140);
+    /* 之前擦過、已經快被霧蓋回去的弧形舊痕 */
+    var e=Math.hypot((x-655)/292,(y-247)/170);
+    old[i]=x>400&&y>105?Math.exp(-Math.pow((e-1.03)/0.055,2))*(NS[i]>0.35?1:0.4):0;
+  }
+})();
+
+/* ---------- 雨 ---------- */
+var runners=[],hits=[];
+(function(){
+  var i,n=33;
+  for(i=0;i<n;i++){
+    var big=i%4===1;
+    runners.push({
+      x:32+(i+hash(i,1)*0.8)*(896/n),y0:35+hash(i,2)*(big?70:230),big:big,
+      off:hash(i,3)*DUR,life:big?3.6+hash(i,4)*1.5:4.6+hash(i,4)*1.2,
+      steps:4+Math.floor(hash(i,5)*3),a:hash(i,6)*TAU,amp:3+hash(i,7)*8,
+      len:big?250:165
+    });
+  }
+  for(i=0;i<125;i++){
+    var c=5+Math.floor(hash(i,22)*110),r=3+Math.floor(hash(i,23)*24);
+    if(c>62&&c<80&&r>8&&r<22)continue; /* 門口的光不要被打斷 */
+    hits.push({t:hash(i,21)*DUR,c:c,r:r});
+  }
+})();
+function runnerY(q,p){
+  if(q.big)return p*p*(1.5-0.5*p);
+  var n=q.steps,k=Math.floor(p*n),f=p*n-k;
+  return (k+smooth(0.45,1,f))/n;
+}
+function runnerX(q,y){return q.x+Math.sin(y*0.026+q.a)*q.amp+Math.sin(y*0.067+q.a*2)*q.amp*0.4;}
+
+/* ---------- 車與光 ---------- */
+var carX=130,T=0;
+function carPos(t){
+  var u;
+  if(t<1.65)return 130;
+  if(t<2.65){u=1-(t-1.65);return 84+46*u*u*u;}
+  if(t<3.7)return 84;
+  if(t<5.05){u=(t-3.7)/1.35;return 84-134*u*u;}
+  return -50;
+}
+function headGlow(x,y){
+  return gauss(x,y,(carX-4)*CW,320,150,88);
+}
+function farGlow(x,y){
+  /* 遠處的車燈:片尾出現,跨過循環點,直到車真的靠近 */
+  var tt=T<3?T+DUR:T,a=smooth(5.15,6.9,tt)*(1-smooth(7.7,8.3,tt));
+  return a*gauss(x,y,930,285,135,95);
+}
+function doorGlow(x,y){return gauss(x,y,568,240,125,115);}
+function lightChar(l){return l<0.1?" ":l<0.25?".":l<0.48?":":l<0.7?"+":l<0.88?"*":"#";}
+
+/* ---------- 窗外 ---------- */
+function street(i,c,r,x,y){
+  var l,cc=c-Math.round(carX),row=r-17;
+  /* 車 */
+  if(row>=0&&row<CAR.length){
+    var sp=CAR[row];
+    if(cc>=sp.a&&cc<sp.b&&sp.s[cc]!=="^"){
+      var s=sp.s[cc];prot[i]=1;
+      if(s==="@")put(i,s,1.1,0.4);
+      else if(s==="#")put(i,s,(T>2.2&&T<3.75)?1:0.65,0,1);
+      else put(i,s,row<3?0.68:0.82,0.12);
+      return;
+    }
+  }
+  var hg=headGlow(x,y);
+  /* 雨遮 */
+  if(r===8&&c>=63&&c<=82){put(i,"_",0.62,0.65);prot[i]=1;return;}
+  if(r===9&&c>=62&&c<=83){put(i,c===62?"/":c===83?"\\":"_",0.75,0.75);prot[i]=1;return;}
+  /* 門口:完整而沒有人影的光 */
+  if(r>=10&&r<=20&&c>=65&&c<=81){
+    prot[i]=1;
+    if(r===10){put(i,c<=76?"=":"_",c<=76?0.95:0.5,0.85);return;}
+    if(c===65||c===76){put(i,"|",1,0.75);return;}
+    if(c<76){
+      if(c===66||c===75){put(i," ",0,0);return;}
+      put(i,"#",0.92-0.022*(r-11)-Math.abs(c-70.5)*0.018,1);return;
+    }
+    /* 打開後貼在牆邊的門板 */
+    if(c===81)put(i,"|",0.58,0.7);
+    else if(r===20)put(i,"_",0.5,0.7);
+    else if(r===16&&c===80)put(i,"o",0.75,0.7);
+    else put(i,c===77?".":" ",0.34,0.9);
+    return;
+  }
+  /* 門燈 */
+  if(r>=12&&r<=14&&c>=58&&c<=60){
+    prot[i]=1;
+    put(i,[".-.","|#|","'-'"][r-12][c-58],r===13&&c===59?1.1:0.85,0.75);return;
+  }
+  /* 台階與路緣 */
+  if(r===21){
+    if(c>=63&&c<=79)put(i,"=",0.9,0.85);
+    else put(i,"_",0.27+0.35*hg+0.2*doorGlow(x,y),0.45);
+    return;
+  }
+  if(r<21){
+    var lr=Math.hypot(x-476,y-202);
+    l=0.5*Math.exp(-lr/48)+0.27*gauss(x,y,568,235,88,110);
+    if(c<carX&&r>17)l+=hg*0.28;
+    l+=(H1[i]-0.5)*0.07;
+    put(i,lightChar(l),l+0.12,0.95);return;
+  }
+  /* 濕路面:門光拉長,車燈另有一道 */
+  var depth=(r-21)/7,wide=44+depth*42;
+  var wave=0.7+0.3*Math.sin(r*2.1+H2[i]*1.5+TAU*T/2);
+  l=0.85*Math.exp(-Math.pow((x-568)/wide,2))*(1-depth*0.55);
+  var f=(carX-c)*CW,beam=f>0?Math.exp(-f/125)*Math.exp(-Math.pow((r-22.5)/1.7,2)):0;
+  var tail=0.65*Math.exp(-Math.pow((c-carX-23)/2.4,2))*(1-depth*0.6)*(r>22?1:0);
+  l=(l+beam*0.85+tail)*wave;
+  if(l<0.12)put(i,H1[i]<0.12?"-":" ",0.2,0.1);
+  else put(i,l>0.55?"=":l>0.28?"~":"-",l+0.17,beam>0.3?0.5:0.9,tail>0.25?tail*1.4:0);
+}
+
+/* ---------- 玻璃與霧 ---------- */
+function drawGlass(){
+  for(var r=0;r<WIN;r++)for(var c=0;c<COLS;c++){
+    var i=r*COLS+c,x=c*CW+4,y=r*RH+7;
+    prot[i]=0;
+    var edge=smooth(60,76,pathDist[i]);
+    var age=T<wipeT[i]?T+DUR:T;
+    var grow=smooth(2.6,7,age)*0.85-0.13;
+    var back=smooth(-0.13,0.13,grow-inner[i]+(NS[i]-0.5)*0.22);
+    var fog=Math.max(edge,back);
+    var hg=headGlow(x,y),dg=doorGlow(x,y),fg=farGlow(x,y),g=Math.max(hg,fg);
+    if(fog>H1[i]*0.92+0.04){
+      fogOn[i]=1;
+      var dense=NS[i]+(H2[i]-0.5)*0.12-old[i]*0.55;
+      var s=dense>0.34?":":".";
+      if(g>0.36)s=s===":"?"+":":";
+      var vig=1-0.22*Math.abs(x-560)/560;
+      var l=(0.38+NS[i]*0.2-old[i]*0.13)*vig+dg*0.16+g*0.38;
+      /* 剛擦開時,水被推到邊緣 */
+      if(T>wipeT[i]&&T<4.2&&pathDist[i]<82)l+=0.12;
+      put(i,s,l,clamp(dg*0.95+g*0.55,0,0.95));
+    }else{
+      fogOn[i]=0;
+      street(i,c,r,x,y);
+      if(!prot[i]&&H2[i]<0.065){
+        put(i,hg>0.5?"o":H2[i]<0.035?",":"'",0.52+hg*0.35,clamp(dg*0.45+hg*0.3,0,0.7));
+      }
+    }
+  }
+}
+function cell(x,y){
+  var c=Math.floor(x/CW),r=Math.floor(y/RH);
+  return c<3||c>116||r<2||r>=WIN?-1:r*COLS+c;
+}
+function drawRain(){
+  var i,j,k,q,x,y,a,l,w;
+  /* 滑落的水滴與水痕 */
+  for(k=0;k<runners.length;k++){
+    q=runners[k];a=(T+q.off)%DUR;
+    var p=(a-0.4)/(q.life-0.4);
+    if(p>1)continue;
+    /* 終點包含水痕長度,讓尾巴自己離開畫面,不會突然消失 */
+    var head=q.y0+(p>0?runnerY(q,p)*(WIN*RH+q.len-q.y0):0);
+    for(y=Math.floor(head/RH)*RH+7;y>=q.y0&&y>head-q.len;y-=RH){
+      var bk=(head-y)/q.len;if(bk<0)continue;
+      x=runnerX(q,y);i=cell(x,y);
+      if(i<0||prot[i]||H1[i]<bk*bk)continue;
+      l=0.82*(1-bk)+0.08+headGlow(x,y)*0.2;w=doorGlow(x,y)*0.5;
+      if(bk<0.42)put(i,"|",l,w);
+      else if(fogOn[i])put(i,H2[i]<0.25?"'":" ",l,w);
+      if(q.big&&i%COLS<116&&fogOn[i+1]&&!prot[i+1]&&bk<0.75)put(i+1," ",0,0);
+    }
+    x=runnerX(q,head);i=cell(x,head);
+    if(i>=0&&!prot[i]){
+      put(i,a<0.15?".":q.big?(headGlow(x,head)>0.5?"@":"O"):"o",1,doorGlow(x,head)*0.35);
+    }
+  }
+  /* 打上玻璃的瞬間 */
+  for(k=0;k<hits.length;k++){
+    q=hits[k];a=(T-q.t+DUR)%DUR;
+    if(a>1.3)continue;
+    i=q.r*COLS+q.c;
+    if(prot[i])continue;
+    w=doorGlow(q.c*CW,q.r*RH)*0.35;
+    var arms=[[i-1,"-"],[i+1,"-"],[i-COLS,"'"],[i+COLS,"."]];
+    if(a<0.09)put(i,"*",1.1,w);
+    else if(a<0.24){
+      put(i,"o",1,w);
+      for(j=0;j<4;j++)if(!prot[arms[j][0]])put(arms[j][0],arms[j][1],0.9,w);
+    }else{
+      put(i,a<0.8?"o":",",0.95-a*0.25,w);
+      if(a<0.6)for(j=0;j<2;j++){
+        var n=arms[j][0];if(fogOn[n]&&!prot[n])put(n," ",0,0);
+      }
+    }
+  }
+}
+
+/* ---------- 窗框與窗台 ---------- */
+function drawFrame(){
+  for(var r=0;r<ROWS;r++)for(var c=0;c<COLS;c++){
+    var i=r*COLS+c,x=c*CW+4,y=r*RH+7,g=Math.max(headGlow(x,y),farGlow(x,y)),dg=doorGlow(x,y);
+    if(r<WIN){
+      if(r===0)put(i," ",0,0);
+      else if(c<3||c>116)put(i,c===2||c===117?"|":" ",0.6+g*0.3,0.2);
+      else if(r===1)put(i,"=",0.52,0.15);
+      else if(c>=47&&c<=49)put(i,c===48?" ":"|",0.65+g*0.25+dg*0.1,0.25);
+      else if(r===5)put(i,"=",0.6+dg*0.15,0.25);
+      else if(r===6)put(i," ",0,0);
+    }else if(r===WIN)put(i,"=",0.68+dg*0.2+g*0.2,0.4);
+    else if(r===34)put(i,"_",0.48,0.4);
+    else if(r===35)put(i," ",0,0);
+    else{
+      var fade=1-(r-30)/7;
+      var lit=0.38*Math.exp(-Math.pow((x-568)/115,2))*fade;
+      var car=0.42*Math.exp(-Math.pow((c-carX+4)/18,2))*fade;
+      var grain=hash(Math.floor((c+r*7)/7),r+300);
+      var l=0.12+grain*0.13+lit+car;
+      put(i,l>0.45?"=":grain>0.4||l>0.3?"-":" ",l+0.1,clamp(0.45+lit,0,0.9));
+    }
+  }
+}
+
+/* ---------- 杯子與熱氣 ---------- */
+function drawCup(sp,left,top,used){
+  for(var r=0;r<sp.length;r++){
+    var q=sp[r],y=(top+r)*RH;
+    for(var c=q.a;c<q.b;c++){
+      var s=q.s[c],x=(left+c)*CW,g=headGlow(x,y)*0.2;
+      if(s!==" "){
+        put((top+r)*COLS+left+c,s,(s==="~"?0.6:0.95)+g,s==="~"?0.9:used?0.38:0.1);
+      }else{
+        /* 靠窗外光的一側有一點明暗,其餘留黑 */
+        var shade=c>=13&&c<=15&&r>1&&r<sp.length-2;
+        put((top+r)*COLS+left+c,shade?":":" ",0.38+g,used?0.35:0.1);
+      }
+    }
+  }
+  /* 桌面上的影子 */
+  for(var k=2;k<17;k++)putAt(left+k,top+sp.length," ",0,0);
+}
+function drawSteam(center){
+  var level=T<4.8?1-smooth(1.3,4.6,T):smooth(5,6,T);
+  var height=level*8;
+  for(var k=0;k<2;k++){
+    for(var n=0;n<8;n++){
+      var a=clamp(height*(k?0.8:1)-n,0,1);
+      if(a<0.1)continue;
+      var r=23-n,ph=n*0.85-TAU*T/3+k*2.2;
+      var c=Math.round(center+(k?3:-3)+Math.sin(ph)*(0.5+n*0.13)+n*0.15);
+      var slope=Math.cos(ph),s=Math.abs(slope)<0.5?(Math.sin(ph)>0?")":"("):slope>0?"/":"\\";
+      putAt(c-1,r," ",0,0);putAt(c+1,r," ",0,0);
+      putAt(c,r,s,(1-n*0.065)*(0.35+a*0.65),0.25);
+    }
+  }
+}
+
+/* ---------- 擦窗的手 ---------- */
+function drawHand(){
+  if(T<=0.1||T>=1.75)return;
+  var p=handPos(T),left=Math.round(p[0])-10,top=Math.round(p[1])-5,r,c;
+  /* 袖子 */
+  for(r=top+13;r<ROWS;r++){
+    var k=r-top-13,a=left+4+Math.round(k*0.85),b=left+16+Math.round(k*1.05);
+    for(c=a;c<=b;c++){
+      if(c===a||c===b)putAt(c,r,"\\",0.72,0.15);
+      else{
+        var fold=(c-a+k*2)%9===0;
+        putAt(c,r,fold?"/":".",fold?0.42:0.3,0.1);
+      }
+    }
+  }
+  /* 手背 */
+  for(r=0;r<HAND.length;r++){
+    var q=HAND[r];
+    for(c=q.a;c<q.b;c++){
+      var s=q.s[c];
+      if(s==="^")continue;
+      if(s===" ")putAt(left+c,top+r,".",0.42,0.75);
+      else putAt(left+c,top+r,s,1,0.55);
+    }
+  }
+}
+
+/* ---------- 輸出 ---------- */
+var colors=[];
+function color(l,w,rd){
+  l=clamp(l,0,1.1);
+  var r=160+w*95,g=190+w*2,b=216-w*122;
+  rd=clamp(rd,0,1);
+  r+=(255-r)*rd;g+=(65-g)*rd;b+=(48-b)*rd;
+  if(l>0.85){
+    var h=(l-0.85)*2.2*(1-rd*0.7);
+    r+=(255-r)*h;g+=(246-g)*h;b+=(228-b)*h;
+  }
+  var m=Math.min(1,0.05+l);
+  var R=Math.min(31,r*m/8|0),G=Math.min(31,g*m/8|0),B=Math.min(31,b*m/8|0),k=R<<10|G<<5|B;
+  return colors[k]||(colors[k]="rgb("+Math.round(R*8.22)+","+Math.round(G*8.22)+","+Math.round(B*8.22)+")");
+}
+function draw(time){
+  T=((Number(time)||0)%DUR+DUR)%DUR;
+  carX=carPos(T);
+  drawGlass();
+  drawRain();
+  drawFrame();
+  drawSteam(12);
+  drawCup(CUP_UP,3,24,true);
+  drawCup(CUP_DOWN,26,25,false);
+  drawHand();
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.globalAlpha=1;
+  ctx.fillStyle="#04070c";
+  ctx.fillRect(0,0,960,540);
+  ctx.font='bold 14px Menlo,Consolas,"DejaVu Sans Mono","Courier New",monospace';
+  ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  var last="";
+  for(var i=0;i<N;i++){
+    if(ch[i]===" ")continue;
+    var s=color(lum[i],warm[i],red[i]);
+    if(s!==last){ctx.fillStyle=s;last=s;}
+    ctx.fillText(ch[i],(i%COLS)*CW+4,((i/COLS)|0)*RH+8);
+  }
+}
+
+/* ---------- 播放;外部呼叫 renderAt 後停在指定時刻 ---------- */
+var auto=true,start=null,lastFrame=-1;
+window.renderAt=function(t){auto=false;draw(t);};
+function loop(now){
+  if(!auto)return;
+  if(start===null)start=now;
+  var f=Math.floor((now-start)/1000*24);
+  if(f!==lastFrame){lastFrame=f;draw((f%(DUR*24))/24);}
+  requestAnimationFrame(loop);
+}
+draw(0);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

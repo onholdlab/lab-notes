@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>candle</title>
+<style>
+html,body{margin:0;height:100%;background:#1a1a1a}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;max-width:100%;max-height:100%}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script>
+(function () {
+'use strict';
+const W = 960, H = 540, DUR = 6, TAU = Math.PI * 2;
+const main = document.getElementById('c').getContext('2d');
+
+function mk(w, h, read) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c.getContext('2d', read ? { willReadFrequently: true } : undefined);
+}
+const toneCtx = mk(W, H, true);   // 灰階層，最後轉成網點
+const inkCtx = mk(W, H);          // 墨線層
+const sTone = mk(W, H), sInk = mk(W, H);
+const winCtx = mk(W, H);
+const lightCtx = mk(240, 135);
+const darkCtx = mk(W, H);
+let T = toneCtx, I = inkCtx;
+
+/* ---------- 工具 ---------- */
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const mix = (a, b, k) => a + (b - a) * k;
+const ss = (a, b, t) => { const k = clamp((t - a) / (b - a)); return k * k * (3 - 2 * k); };
+const eo = (a, b, t) => 1 - Math.pow(1 - clamp((t - a) / (b - a)), 3);
+const bump = (a, m, b, t) => ss(a, m, t) * (1 - ss(m, b, t));
+const g = v => { const n = Math.round(clamp(v) * 255); return 'rgb(' + n + ',' + n + ',' + n + ')'; };
+const rnd = n => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
+const P = d => typeof d === 'string' ? new Path2D(d) : d;
+function ell(x, y, rx, ry) { const p = new Path2D(); p.ellipse(x, y, rx, ry, 0, 0, TAU); return p; }
+
+// 同時在兩層畫一個不透明物件：蓋掉後面的墨線，再描邊
+function obj(d, fill, lw) {
+  const p = P(d);
+  T.fillStyle = fill; T.fill(p);
+  I.globalCompositeOperation = 'destination-out';
+  I.fillStyle = '#000'; I.fill(p);
+  I.globalCompositeOperation = 'source-over';
+  if (lw) { I.strokeStyle = '#000'; I.lineWidth = lw; I.stroke(p); }
+}
+function ln(d, lw, col) { I.strokeStyle = col || '#000'; I.lineWidth = lw; I.stroke(P(d)); }
+function tn(d, fill) { T.fillStyle = fill; T.fill(P(d)); }
+function both(f) { f(T); f(I); }
+function rounded(c) { c.lineCap = 'round'; c.lineJoin = 'round'; }
+function hatch(d, x0, y0, x1, y1, gap, slope, lw) {
+  I.save(); I.clip(P(d)); I.beginPath();
+  const dy = y1 - y0;
+  for (let x = x0 - Math.abs(dy * slope); x < x1 + Math.abs(dy * slope); x += gap) {
+    I.moveTo(x, y0); I.lineTo(x + dy * slope, y1);
+  }
+  I.strokeStyle = '#000'; I.lineWidth = lw; I.stroke(); I.restore();
+}
+function rays(x, y, n, r1, r2, wd, seed, col) {
+  I.fillStyle = col; I.beginPath();
+  for (let k = 0; k < n; k++) {
+    const a = (k + rnd(k + seed) * .7) / n * TAU;
+    const a1 = r1 * (1 + .16 * rnd(k * 3 + seed));
+    const a2 = mix(r1, r2, .45 + .55 * rnd(k * 7 + seed));
+    if (a2 <= a1) continue;
+    const c = Math.cos(a), s = Math.sin(a), w = wd * (.5 + rnd(k * 5 + seed));
+    I.moveTo(x + c * a1, y + s * a1);
+    I.lineTo(x + c * a2 - s * w, y + s * a2 + c * w);
+    I.lineTo(x + c * a2 + s * w, y + s * a2 - c * w);
+    I.closePath();
+  }
+  I.fill();
+}
+
+/* ---------- 網點 ---------- */
+const scr = new Uint8Array(W * H), gm = new Int16Array(256), lut = new Uint32Array(700);
+(function () {
+  const pitch = 8.4;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++)
+    scr[y * W + x] = Math.round(((Math.cos(TAU * (x + y) / pitch) + Math.cos(TAU * (x - y) / pitch)) / 4 + .5) * 255);
+  for (let i = 0; i < 256; i++) gm[i] = Math.round(i * 1.26 - 33) + 320;
+  for (let i = 0; i < 700; i++) {
+    const v = Math.round(clamp((i - 320) / 255 * 4.4 + .5) * 255);
+    lut[i] = (0xff000000 | v * 0x10101) >>> 0;
+  }
+})();
+const outImg = main.createImageData(W, H);
+const out32 = new Uint32Array(outImg.data.buffer);
+function screenTone() {
+  const d = toneCtx.getImageData(0, 0, W, H).data;
+  for (let i = 0, j = 0, n = W * H; i < n; i++, j += 4) out32[i] = lut[gm[d[j]] - scr[i]];
+  main.putImageData(outImg, 0, 0);
+}
+
+/* ---------- 靜態場景 ---------- */
+const PANES = [[664, 64, 100, 104], [776, 64, 100, 104], [664, 180, 100, 102], [776, 180, 100, 102]];
+const MUG = 'M610 394V446C610 466 670 466 670 446V394Z';
+const BOWL = 'M420 440C424 474 576 474 580 440Z';
+const BOX = 'M716 470L800 457L826 478V495L740 509L716 486Z';
+function buildStatic() {
+  T = sTone; I = sInk; both(rounded);
+  T.fillStyle = g(.78); T.fillRect(0, 0, W, H);
+  // 壁紙細線
+  for (let x = 24; x < W; x += 44) ln('M' + x + ' 0V392M' + (x + 5) + ' 0V392', .7);
+
+  // 層架、書、盆栽
+  tn('M48 182H330L318 200H60Z', g(.35));
+  let x = 58;
+  for (let k = 0; x < 246; k++) {
+    const w = 13 + rnd(k + 2) * 15, h = 52 + rnd(k + 40) * 38;
+    const tone = [1, .3, .75, .12, .95, .5][Math.floor(rnd(k + 9) * 6)];
+    obj('M' + x + ' 168V' + (168 - h) + 'H' + (x + w) + 'V168Z', g(tone), 2.4);
+    if (tone > .4) ln('M' + (x + 3) + ' ' + (180 - h) + 'H' + (x + w - 3) + 'M' + (x + 3) + ' ' + (185 - h) + 'H' + (x + w - 3) + 'M' + (x + 3) + ' 156H' + (x + w - 3), 1.4);
+    x += w + 1;
+  }
+  obj('M40 168H340V182H40Z', g(1), 3);
+  obj('M72 182V206L92 182M308 182V206L288 182', g(.6), 2.5);
+  obj('M272 132H318L311 168H279Z', g(.95), 2.6);
+  obj('M268 124H322V136H268Z', g(1), 2.6);
+  const leaves = [[280,112,-.8],[295,102,0],[311,112,.7],[268,118,-1.4],[324,122,1.6],[330,142,2.4],[326,160,2.9],[334,180,2.5],[327,199,3.1],[288,96,-.3],[304,97,.4]];
+  ln('M318 124C334 134 326 160 330 176S328 196 328 206', 2);
+  for (const l of leaves) {
+    both(c => { c.save(); c.translate(l[0], l[1]); c.rotate(l[2]); });
+    obj('M0 13C-11 4 -9 -8 0 -16C9 -8 11 4 0 13Z', g(.5), 2);
+    ln('M0 10V-8', 1.2);
+    both(c => c.restore());
+  }
+
+  // 熄掉的吊燈
+  ln('M500 0V46', 4);
+  obj(ell(500, 109, 14, 14), g(1), 2.6);
+  obj('M489 42H511V58H489Z', g(.2), 2.6);
+  obj('M486 56H514C522 80 552 86 562 108H438C448 86 478 80 486 56Z', g(.55), 3.4);
+  hatch('M514 56C522 80 552 86 562 108H514Z', 510, 50, 566, 110, 5, -.35, 1.3);
+  ln('M446 102H554', 1.5);
+
+  // 窗
+  obj('M606 34H934V42H606Z', g(.7), 2.6);
+  obj('M648 48H892V298H648Z', g(1), 3.6);
+  for (const p of PANES) obj('M' + p[0] + ' ' + p[1] + 'h' + p[2] + 'v' + p[3] + 'h' + -p[2] + 'Z', '#000', 3);
+  obj('M630 298H910V313H630Z', g(1), 3.4);
+  tn('M636 315H904L894 328H646Z', g(.35));
+  obj('M612 42H660C664 120 656 190 634 226C646 262 650 300 648 338H604C612 240 606 140 612 42Z', g(.95), 3);
+  obj('M882 42H930C936 140 930 240 938 338H894C890 300 896 262 908 226C886 190 878 120 882 42Z', g(.95), 3);
+  ln('M626 46C630 130 624 190 622 224M642 46C646 120 640 180 628 222M622 236C628 270 624 310 622 334M632 236C640 270 638 310 636 334', 1.7);
+  ln('M916 46C912 130 918 190 920 224M900 46C896 120 902 180 914 222M920 236C914 270 918 310 920 334M910 236C902 270 904 310 906 334', 1.7);
+  obj('M607 222H637V234H607Z M905 222H935V234H905Z', g(.3), 2.4);
+
+  // 桌子
+  obj('M-5 392H965V545H-5Z', '#fff', 4);
+  ln('M0 400H960', 1.4);
+  for (let k = 0; k < 34; k++) {
+    const y = 410 + Math.pow(rnd(k + 70), .8) * 122, a = rnd(k + 90) * 900, L = 60 + rnd(k + 33) * 190;
+    ln('M' + a + ' ' + y + 'q' + L * .3 + ' ' + (rnd(k) * 6 - 3) + ' ' + L * .5 + ' 0t' + L * .5 + ' 0', .8 + rnd(k + 5) * .8);
+  }
+
+  // 馬克杯
+  obj(ell(673, 424, 19, 20), '#fff', 3);
+  obj(ell(673, 424, 10, 11), '#fff', 2.4);
+  obj(MUG, '#fff', 3.2);
+  tn('M648 398H670V446C670 456 660 460 648 461Z', g(.55));
+  hatch('M654 398H670V446C670 456 660 460 654 461Z', 650, 394, 672, 462, 4, -.2, 1.1);
+  ln('M611 418Q640 429 669 418M611 424Q640 435 669 424', 1.8);
+  obj(ell(640, 394, 30, 8), '#fff', 3);
+  obj(ell(640, 396, 24, 5), g(.2), 1.4);
+
+  // 火柴盒
+  obj('M716 470L740 492V509L716 486Z', g(.8), 2.6);
+  obj('M740 492L826 478V495L740 509Z', g(.3), 2.6);
+  obj('M716 470L800 457L826 478L740 492Z', '#fff', 2.6);
+  ln('M734 472L798 462L810 473L748 483Z', 1.4);
+  obj('M774 465l6 9l-12 1Z', g(.1), 1);
+
+  // 燭台
+  obj(ell(588, 446, 24, 13), '#fff', 3);
+  obj(ell(588, 446, 13, 6), '#fff', 2.4);
+  obj(BOWL, g(.75), 3.2);
+  hatch('M500 440C504 470 576 474 580 440Z', 500, 440, 580, 470, 6, -.5, 1.1);
+  obj(ell(500, 440, 80, 16), '#fff', 3.2);
+  ln(ell(500, 440, 66, 11), 1.3);
+  tn(ell(500, 444, 50, 8), g(.4));
+
+  // 窗外夜景
+  const c = winCtx;
+  c.save(); c.beginPath();
+  for (const p of PANES) c.rect(p[0] + 1, p[1] + 1, p[2] - 2, p[3] - 2);
+  c.clip();
+  const gr = c.createLinearGradient(0, 60, 0, 290);
+  gr.addColorStop(0, g(.2)); gr.addColorStop(1, g(.5));
+  c.fillStyle = gr; c.fillRect(660, 60, 220, 230);
+  const mg = c.createRadialGradient(826, 112, 12, 826, 112, 60);
+  mg.addColorStop(0, 'rgba(255,255,255,.65)'); mg.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = mg; c.fillRect(660, 60, 220, 230);
+  c.fillStyle = '#fff'; c.beginPath(); c.arc(826, 112, 21, 0, TAU); c.fill();
+  for (let k = 0; k < 12; k++) { c.beginPath(); c.arc(670 + rnd(k + 3) * 120, 72 + rnd(k + 23) * 110, 1.5 + rnd(k), 0, TAU); c.fill(); }
+  c.fillStyle = '#000';
+  c.fill(new Path2D('M660 290V226H688V206H716V240H734V192H758V232H780V214H812V244H828V200H856V222H880V290Z'));
+  c.restore();
+}
+
+/* ---------- 火焰：暗邊、白亮主體、暗芯、深色底部 ---------- */
+function flame(x, y, h, w, lean, lw) {
+  if (h < 3) return;
+  const shape = (hh, ww, le, oy) =>
+    'M' + x + ' ' + (y + oy) +
+    'C' + (x - ww * 1.3) + ' ' + (y + oy) + ' ' + (x - ww * 1.12) + ' ' + (y - hh * .42) + ' ' + (x + le * .45 - ww * .34) + ' ' + (y - hh * .66) +
+    'Q' + (x + le * .75 - ww * .06) + ' ' + (y - hh * .82) + ' ' + (x + le) + ' ' + (y - hh) +
+    'Q' + (x + le * .8 + ww * .24) + ' ' + (y - hh * .8) + ' ' + (x + le * .45 + ww * .5) + ' ' + (y - hh * .6) +
+    'C' + (x + ww * 1.12) + ' ' + (y - hh * .36) + ' ' + (x + ww * 1.25) + ' ' + (y + oy) + ' ' + x + ' ' + (y + oy) + 'Z';
+  const outer = shape(h, w, lean, 5);
+  ln(outer, lw + 5, '#fff');
+  obj(outer, '#fff', lw);
+  const x0 = x - w * 1.4 - Math.abs(lean), x1 = x + w * 1.4 + Math.abs(lean);
+  if (h > 48) {
+    // 外緣的橘色帶，用細斜線表示
+    hatch(outer, x0, y - h, x1, y + 6, 3.6, -.45, 1);
+    obj(shape(h * .84, w * .74, lean * .8, 1), '#fff', 0);
+    // 底部的藍色區，用密線表示
+    I.save(); I.beginPath(); I.rect(x0, y - h * .1, x1 - x0, h * .1 + 8); I.clip();
+    hatch(outer, x0, y - h * .1, x1, y + 6, 2.8, .5, 1.3);
+    I.restore();
+  }
+  if (h > 30) {
+    // 燭芯周圍的暗芯
+    const core = shape(h * .45, w * .44, lean * .3, 1);
+    obj(core, '#fff', lw * .4);
+    hatch(core, x0, y - h * .5, x1, y + 4, 3, .35, 1.5);
+  }
+}
+
+/* ---------- 蠟燭 ---------- */
+function candle(E, G, pool, lean, h) {
+  // 透光：上端最亮，往下指數衰減
+  const glow = k => {
+    const gr = T.createLinearGradient(0, 290, 0, 446);
+    for (let i = 0; i <= 6; i++) {
+      const u = i / 6;
+      gr.addColorStop(u, g(.25 + .06 * G + k * G * Math.exp(-2.7 * u)));
+    }
+    return gr;
+  };
+  const body = 'M472 294V438C476 449 524 449 528 438V294Z';
+  obj(body, glow(.84), 3.4);
+  hatch('M514 372L528 346V438C526 444 520 446 510 447Z', 505, 346, 530, 448, 4.5, -.12, 1);
+  // 凝固的蠟痕
+  obj('M470 296C468 326 471 352 478 352C486 352 483 326 485 314C487 304 493 308 493 324C493 342 505 342 505 322C505 306 512 304 514 314C515 332 517 384 524 384C532 384 530 330 530 296Z', glow(1.15), 2.6);
+  ln('M477 336V344M523 366V376M499 322V328', 1.5);
+  obj(ell(500, 294, 30, 11), g(.36 + .64 * G), 3);
+  // 熔蠟池：灰色液面加一道高光，不擴到燭緣
+  if (pool > .02) {
+    const rx = 8 + 13 * pool, ry = 2.5 + 4.5 * pool;
+    obj(ell(500, 295, rx, ry), g(.42), 1.8);
+    I.beginPath(); I.ellipse(500, 295, rx * .72, ry * .55, 0, Math.PI * .58, Math.PI * .95);
+    I.strokeStyle = '#fff'; I.lineWidth = 2.6; I.stroke();
+  }
+  flame(501, 283, h, 24 * clamp(h / 80, .45, 1.1), lean, 3);
+  // 微彎的燭芯，尖端一點紅光
+  const wick = 'M500 296C498 287 499 279 505 271';
+  if (G > .1) ln(wick, 4.4 + 2.6 * G, '#fff');
+  ln(wick, 4.4);
+  if (h > 10) {
+    I.fillStyle = '#000'; I.beginPath(); I.arc(505, 271, 4.4, 0, TAU); I.fill();
+    I.fillStyle = '#fff'; I.beginPath(); I.arc(505, 271, 2.4, 0, TAU); I.fill();
+  }
+}
+
+/* ---------- 拿火柴的手，原點是火柴頭 ---------- */
+function hand(x, y, rot, lean) {
+  both(c => { c.save(); c.translate(x, y); c.rotate(rot); });
+  const skin = T.createRadialGradient(0, 0, 60, 0, 0, 430);
+  skin.addColorStop(0, '#fff'); skin.addColorStop(.5, g(.92)); skin.addColorStop(1, g(.5));
+  const cloth = T.createRadialGradient(0, 0, 230, 0, 0, 620);
+  cloth.addColorStop(0, g(.74)); cloth.addColorStop(1, g(.4));
+  const sleeve = 'M262 -8C380 -22 520 6 700 40V260C540 220 400 170 282 134Z';
+  const fingers = [
+    'M214 90C190 92 168 96 154 101C144 106 148 120 160 121C184 124 214 128 238 124Z',
+    'M204 72C174 74 146 78 130 83C119 88 122 103 134 104C164 108 200 112 226 110Z',
+    'M198 52C166 56 132 58 113 64C102 69 104 84 117 85C146 90 186 96 212 94Z'];
+  const back = 'M272 -2C240 -14 204 -16 174 -4C148 8 120 18 97 25C84 30 85 45 98 46C124 48 146 46 164 48C178 66 188 104 214 122C234 132 254 130 282 126';
+  const cuff = 'M250 -14C262 -18 276 -16 284 -12C300 34 304 90 298 136C288 142 274 142 266 138C272 90 268 34 250 -14Z';
+  // 整隻手的白邊，讓它在暗處也分得開
+  for (const d of [sleeve, back, cuff].concat(fingers)) ln(d, 10, '#fff');
+  obj(sleeve, cloth, 3.6);
+  ln('M330 0C340 30 338 60 326 84M390 0C410 40 408 80 388 120M352 150C390 146 420 130 440 104M470 14C486 60 480 120 456 176', 2);
+  for (const d of fingers) obj(d, skin, 2.8);
+  ln('M166 105q-5 6 0 12M142 87q-5 7 0 13M126 68q-5 7 0 13', 1.2);
+  // 火柴棒
+  ln('M4 2L118 46', 9); ln('M6 3L116 45', 4.4, '#fff');
+  // 手背與食指
+  obj(back, skin, 3.2);
+  ln('M172 4q8 6 7 14M140 16q5 5 4 11', 1.5);
+  // 拇指
+  obj('M250 96C220 96 194 82 170 69C148 60 124 58 104 56C90 53 91 38 104 37C132 34 164 36 190 46C212 54 230 58 246 62', skin, 3);
+  ln('M103 40C112 39 119 41 121 46C118 51 111 53 104 52', 1.6);
+  ln('M160 44q6 5 5 12M166 43q6 5 5 11', 1.2);
+  I.beginPath();
+  for (let k = 0; k < 9; k++) { I.moveTo(222 + k * 6, 122 - k); I.lineTo(232 + k * 6, 100 - k); }
+  I.strokeStyle = '#000'; I.lineWidth = 1.3; I.stroke();
+  // 袖口
+  obj(cuff, '#fff', 3.2);
+  ln('M272 -8C286 36 290 92 284 134', 1.4);
+  both(c => c.restore());
+  flame(x, y + 2, 60, 15, lean, 2.7);
+  // 火柴頭
+  obj(ell(x + 1, y + 1, 7, 6), g(.05), 2);
+}
+
+/* ---------- 貓（背影） ---------- */
+function cat(r, E, m, t) {
+  const br = Math.sin(t * 2.6) * r, sh = (1 - r) * ss(1, 1.05, t) * (1 - ss(1.1, 1.5, t));
+  const hx = 238 + 5 * r, hy = 262 + 30 * r - br * 2 - sh * 8, cx = 236, w = 82 + 17 * r + br * 1.5;
+  const flick = bump(4.75, 4.82, 4.96, t) * 8;
+  const L = clamp(Math.max(E, m * .6));
+  // 尾巴
+  const sw = Math.sin(t * 2.1) * 9 * r;
+  const tail = 'M300 484C' + mix(376, 372, r) + ' ' + mix(486, 512, r) + ' ' + mix(338, 414, r) + ' ' + mix(420, 494 + sw * .3, r) + ' ' + mix(362, 396 + sw, r) + ' ' + mix(338, 462 - Math.abs(sw) * .4, r);
+  const body = 'M' + (hx - 38) + ' ' + (hy + 18) +
+    'C' + (cx - 66) + ' ' + (hy + 58) + ' ' + (cx - w - 14) + ' 396 ' + (cx - w) + ' 470' +
+    'C' + (cx - w + 4) + ' 512 ' + (cx + w - 4) + ' 512 ' + (cx + w) + ' 470' +
+    'C' + (cx + w + 14) + ' 396 ' + (cx + 66) + ' ' + (hy + 58) + ' ' + (hx + 38) + ' ' + (hy + 18) + 'Z';
+  const e = 9 * r;
+  const head = 'M' + (hx - 52) + ' ' + (hy + 4) +
+    'C' + (hx - 55) + ' ' + (hy - 12) + ' ' + (hx - 51) + ' ' + (hy - 24) + ' ' + (hx - 48) + ' ' + (hy - 30) +
+    'Q' + (hx - 50 - e * .5) + ' ' + (hy - 58) + ' ' + (hx - 43 - e) + ' ' + (hy - 78 + e) +
+    'Q' + (hx - 26) + ' ' + (hy - 62) + ' ' + (hx - 15) + ' ' + (hy - 44) +
+    'Q' + hx + ' ' + (hy - 47) + ' ' + (hx + 15) + ' ' + (hy - 44) +
+    'Q' + (hx + 26) + ' ' + (hy - 62) + ' ' + (hx + 43 + e + flick) + ' ' + (hy - 78 + e + flick) +
+    'Q' + (hx + 50 + e * .5) + ' ' + (hy - 58) + ' ' + (hx + 48) + ' ' + (hy - 30) +
+    'C' + (hx + 51) + ' ' + (hy - 24) + ' ' + (hx + 55) + ' ' + (hy - 12) + ' ' + (hx + 52) + ' ' + (hy + 4) +
+    'C' + (hx + 46) + ' ' + (hy + 46) + ' ' + (hx - 46) + ' ' + (hy + 46) + ' ' + (hx - 52) + ' ' + (hy + 4) + 'Z';
+  // 外圍白邊，隨燭光出現
+  const tw = mix(34, 23, r);
+  if (E > .05) {
+    ln(tail, tw + 6 * E, '#fff');
+    ln(body, 3 + 6 * E, '#fff'); ln(head, 3 + 6 * E, '#fff');
+  }
+  ln(tail, tw);
+  for (const d of [body, head]) {
+    const p = P(d);
+    obj(p, '#000', 3);
+    both(c => { c.save(); c.clip(p); });
+    // 灰階柔光
+    const gr = T.createLinearGradient(cx - 10, 0, cx + 90, 0);
+    gr.addColorStop(0, '#000'); gr.addColorStop(1, g(.3 + .45 * L));
+    T.strokeStyle = gr; T.lineWidth = 12 + 40 * L; T.stroke(p);
+    // 硬邊亮線
+    const gi = I.createLinearGradient(cx + 14, 0, cx + 24, 0);
+    gi.addColorStop(0, 'rgba(255,255,255,0)'); gi.addColorStop(1, '#fff');
+    ln(p, 3.5 + 7 * L, gi);
+    both(c => c.restore());
+  }
+  // 毛流，只留在受光的一側
+  if (L > .05) {
+    I.beginPath();
+    for (let k = 0; k < 24; k++) {
+      const v = rnd(k + 300), y = mix(hy + 72, 478, v);
+      const x = cx + w * mix(.62, .92, rnd(k + 340)) * mix(.62, 1, v), l = (6 + rnd(k + 380) * 10) * L;
+      I.moveTo(x, y); I.quadraticCurveTo(x + 3, y + l * .5, x + 1, y + l);
+    }
+    for (let k = 0; k < 5; k++) { I.moveTo(hx + 20 + k * 5, hy - 26 + k * 4); I.lineTo(hx + 23 + k * 5, hy - 26 + k * 4 + 11 * L); }
+    I.strokeStyle = '#fff'; I.lineWidth = 1.5; I.stroke();
+  }
+  // 項圈
+  const col = 'M' + (hx - 38) + ' ' + (hy + 28) + 'Q' + hx + ' ' + (hy + 52) + ' ' + (hx + 38) + ' ' + (hy + 28);
+  I.globalCompositeOperation = 'destination-out'; ln(col, 8); I.globalCompositeOperation = 'source-over';
+  T.strokeStyle = g(.3 + .7 * L); T.lineWidth = 10; T.stroke(P(col));
+  // 尾巴亮線：一開始就有月光勾邊，看得出豎著
+  I.save(); I.translate(mix(9, 1, r), mix(-1, -6, r)); ln(tail, 2.6 * Math.max(L, .6), '#fff'); I.restore();
+}
+
+/* ---------- 鬆一口氣的白霧 ---------- */
+function puff(t) {
+  const p = clamp((t - 3.6) / 1.75);
+  if (p <= 0 || p >= 1) return;
+  const x = 318 + 60 * eo(0, 1, p), y = 282 - 46 * p, sp = .8 + .75 * p;
+  // 每團依序變小散開，太小就不畫
+  const b = [[-27, 7, 9, .62], [-14, 1, 14, .7], [2, -9, 18, .78], [21, -4, 15, .86], [10, 9, 14, .8], [-6, 10, 12, .72], [36, -12, 8, .95]];
+  for (const pass of [0, 1]) for (const q of b) {
+    const s = eo(0, .25, p) * (1 - ss(q[3] - .3, q[3] + .04, p)), r = q[2] * s;
+    if (r < 3.2) continue;
+    I.fillStyle = pass ? '#fff' : '#000';
+    I.beginPath(); I.arc(x + q[0] * sp, y + q[1] * sp, r + (pass ? 0 : 2.8), 0, TAU); I.fill();
+  }
+}
+
+/* ---------- 特寫分格：擦火柴 ---------- */
+function inset(t) {
+  const o = eo(.45, .62, t) * (1 - ss(1.62, 1.76, t));
+  if (o <= .01) return;
+  const cx = 610, cy = 190;
+  const poly = 'M356 74L884 44L850 326L322 304Z', pp = P(poly);
+  both(c => { c.save(); c.translate(cx, cy); c.scale(1, o); c.translate(-cx, -cy); });
+  ln(poly, 22, '#fff');
+  both(c => { c.save(); c.clip(pp); });
+  obj(poly, '#000', 0);
+  const st = ss(.68, .94, t), lit = eo(.94, 1.2, t);
+  const hx = mix(730, 566, st), hy = mix(231, 243, st);
+  if (lit > 0) {
+    const gl = T.createRadialGradient(hx, hy - 40, 20, hx, hy - 40, 330);
+    gl.addColorStop(0, g(lit)); gl.addColorStop(.35, g(.75 * lit)); gl.addColorStop(1, g(.1 * lit));
+    T.fillStyle = gl; T.fillRect(300, 20, 620, 330);
+    rays(hx, hy - 35, 70, mix(330, 150, lit), 620, 5, Math.floor(t * 12) * 13, '#fff');
+  } else {
+    // 速度線
+    for (let k = 0; k < 26; k++) {
+      const y = 60 + rnd(k + 500) * 160, x = 320 + rnd(k + 530 + Math.floor(t * 12)) * 420;
+      ln('M' + x + ' ' + y + 'l' + (60 + 160 * rnd(k + 560)) + ' ' + -9, .8 + 2 * rnd(k + 590), '#fff');
+    }
+  }
+  // 盒側的擦火面
+  const base = .34 + .3 * lit;
+  obj('M300 268L920 224V360H300Z', g(base), 5);
+  obj('M300 254L920 210V226L300 270Z', g(.9), 3.5);
+  I.beginPath();
+  for (let k = 0; k < 60; k++) { const x = 300 + k * 13; I.moveTo(x, 262); I.lineTo(x - 60, 350); I.moveTo(x - 60, 262); I.lineTo(x, 350); }
+  I.save(); I.clip(P('M300 276L920 232V360H300Z')); I.strokeStyle = '#000'; I.lineWidth = 1.8; I.stroke(); I.restore();
+  // 火柴
+  const stick = 'M' + hx + ' ' + hy + 'L' + (hx + 330) + ' ' + (hy - 215);
+  ln(stick, 23); ln(stick, 15, '#fff');
+  ln('M' + (hx + 30) + ' ' + (hy - 14) + 'l280 -183', 1.6);
+  both(c => { c.save(); c.translate(hx, hy); c.rotate(-.58); });
+  ln(ell(0, 0, 27, 18), 10, '#fff');
+  obj(ell(0, 0, 27, 18), g(.45), 4);
+  ln('M-14 -7q10 -7 22 -4', 3, '#fff');
+  both(c => c.restore());
+  // 火花
+  if (st > .05 && t < 1.2) {
+    const sd = Math.floor(t * 24);
+    for (let k = 0; k < 14; k++) {
+      const a = -Math.PI * rnd(k + sd * 17), r1 = 38 + 40 * rnd(k + sd * 5), r2 = r1 + 14 + 40 * rnd(k + sd * 7);
+      ln('M' + (hx + Math.cos(a) * r1) + ' ' + (hy + Math.sin(a) * r1) + 'L' + (hx + Math.cos(a) * r2) + ' ' + (hy + Math.sin(a) * r2), 3, '#fff');
+    }
+  }
+  // 爆開的星形
+  const bs = bump(.92, 1.01, 1.24, t);
+  if (bs > .02) {
+    let d = '';
+    for (let k = 0; k < 28; k++) {
+      const a = k / 28 * TAU, r = (k % 2 ? 62 : 118 + 50 * rnd(k + 800)) * bs;
+      d += (k ? 'L' : 'M') + (hx + Math.cos(a) * r) + ' ' + (hy - 14 + Math.sin(a) * r);
+    }
+    obj(d + 'Z', '#fff', 4);
+  }
+  if (lit > .1) flame(hx, hy + 4, 150 * lit, 38, Math.sin(t * 15) * 6 + 8, 4.5);
+  both(c => c.restore());
+  ln(poly, 5);
+  both(c => c.restore());
+}
+
+/* ---------- 打光與影子 ---------- */
+function addLight(x, y, r, v) {
+  if (v < .005 || r < 2) return;
+  const c = lightCtx, gr = c.createRadialGradient(x, y, 0, x, y, r);
+  [[0, 1], [.2, .9], [.45, .54], [.7, .24], [1, 0]].forEach(s => gr.addColorStop(s[0], 'rgba(255,255,255,' + clamp(s[1] * v) + ')'));
+  c.fillStyle = gr; c.fillRect(0, 0, W, H);
+}
+// 桌上的影子：由幾個略微錯開的光點投影，邊緣自然變柔
+function shadows(E, lean, h) {
+  if (E < .03) return;
+  T.save();
+  T.beginPath(); T.rect(0, 402, W, H); T.clip();
+  for (const d of [MUG, ell(673, 424, 19, 20), BOWL, ell(500, 440, 80, 16), ell(588, 446, 24, 13), BOX]) {
+    const q = new Path2D(); q.rect(0, 0, W, H); q.addPath(P(d)); T.clip(q, 'evenodd');
+  }
+  const N = 5, sc = clamp(1.25 - h / 420, .9, 1.25);
+  T.fillStyle = 'rgba(0,0,0,' + (.26 * clamp(E * 1.3)) + ')';
+  for (let i = 0; i < N; i++) {
+    const o = (i - 2) * 5, lx = 500 + lean * 1.8 + o, ly = 446 + o * .8 - lean * .5;
+    // 貓、杯子、火柴盒：近端兩點加投影長度
+    for (const s of [[292, 470, 236, 508, 1.5], [640, 438, 640, 462, .85], [806, 466, 750, 509, .3]]) {
+      const k = s[4] * sc;
+      T.beginPath();
+      T.moveTo(s[0], s[1]); T.lineTo(s[2], s[3]);
+      T.lineTo(s[2] + (s[2] - lx) * k, s[3] + (s[3] - ly) * k);
+      T.lineTo(s[0] + (s[0] - lx) * k, s[1] + (s[1] - ly) * k);
+      T.closePath(); T.fill();
+    }
+    // 蠟燭和燭台
+    T.fill(ell(500 - lean * 1.2, 456, 84 + i * 7, 13 + i * 3.5));
+  }
+  T.restore();
+}
+
+/* ---------- 一格畫面 ---------- */
+function scene(t) {
+  T = toneCtx; I = inkCtx;
+  both(c => { c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-over'; rounded(c); });
+
+  // 共用的火光訊號
+  const n = Math.sin(t * 4.3) * .6 + Math.sin(t * 7.1 + 1) * .28 + Math.sin(t * 11.3 + 2) * .12;
+  const start = eo(2.3, 2.5, t);
+  const E0 = .24 * start + .76 * ss(2.7, 4.2, t);
+  const sigh = bump(3.7, 4.05, 4.8, t);
+  const E = clamp(E0 * (.96 + .04 * n - .08 * sigh));
+  const unsteady = start * (1 - ss(2.8, 3.6, t));
+  const h = 106 * (.34 * start + .66 * ss(2.7, 4.0, t)) * (1 + .05 * n - .1 * sigh) + unsteady * Math.sin(t * 21) * 4;
+  const lean = (n * 7 + sigh * 18) * ss(2.4, 3.6, t) + unsteady * Math.sin(t * 17) * 5;
+  const relax = ss(3.2, 4.15, t);
+  const pool = ss(2.7, 4.8, t);
+  const adapt = ss(2.6, 5.3, t);   // 眼睛慢慢適應黑暗
+
+  // 手的位置：火焰貼著燭芯停一下，再帶著火離開畫面
+  const inn = eo(1.6, 2.24, t), away = ss(2.55, 3.15, t);
+  const showHand = t > 1.58 && t < 3.15;
+  const mx = 514 + 560 * (1 - inn) + 760 * away;
+  const my = 279 - 26 * (1 - inn) - 40 * Math.sin(away * 2.2) + Math.sin(t * 9) * 1.2;
+  const ml = showHand ? 1 : 0;
+  const near = ml * inn * (1 - away);
+
+  // 光圖
+  const L = lightCtx;
+  L.setTransform(1, 0, 0, 1, 0, 0); L.globalCompositeOperation = 'source-over';
+  L.fillStyle = g(.05 + .17 * adapt); L.fillRect(0, 0, 240, 135);
+  L.setTransform(.25, 0, 0, .25, 0, 0); L.globalCompositeOperation = 'lighter';
+  addLight(740, 300, 430, .3);
+  addLight(mx, my - 20, 340, .66 * ml);
+  addLight(501 + lean, 245, 130 + 540 * E, clamp(.35 + E) * start);
+
+  T.drawImage(sTone.canvas, 0, 0);
+  T.globalCompositeOperation = 'multiply';
+  T.imageSmoothingEnabled = true;
+  T.drawImage(L.canvas, 0, 0, W, H);
+  T.globalCompositeOperation = 'source-over';
+  shadows(E, lean, h);
+  T.drawImage(winCtx.canvas, 0, 0);
+  // 遠處也有人點起燈
+  [[694, 220, 4.2], [742, 206, 4.5], [836, 214, 4.8], [792, 230, 5.05]].forEach(q => {
+    if (t > q[2]) { T.fillStyle = '#fff'; T.fillRect(q[0], q[1], 8, 10); }
+  });
+  I.clearRect(0, 0, W, H);
+  I.drawImage(sInk.canvas, 0, 0);
+
+  // 火焰四周的光暈
+  T.globalCompositeOperation = 'lighter';
+  const halo = (x, y, r, a) => {
+    if (r < 2 || a < .01) return;
+    const q = T.createRadialGradient(x, y, 0, x, y, r);
+    q.addColorStop(0, 'rgba(255,255,255,' + a + ')'); q.addColorStop(.5, 'rgba(255,255,255,' + a * .6 + ')'); q.addColorStop(1, 'rgba(255,255,255,0)');
+    T.fillStyle = q; T.fillRect(x - r, y - r, r * 2, r * 2);
+  };
+  halo(501 + lean * .5, 236, (56 + 100 * E) * (1 + .05 * n), start);
+  halo(mx, my - 22, 110, ml * .85);
+  T.globalCompositeOperation = 'source-over';
+  const fl = bump(2.3, 2.42, 2.85, t);
+  if (fl > .02) rays(501, 250, 44, 80 + 60 * fl, 150 + 240 * fl, 4 * fl, 77, '#fff');
+  if (relax > .02) rays(501, 236, 30, 150 + 4 * n, 150 + 85 * relax, 1.8, 31, '#fff');
+
+  // 杯子的熱氣，加黑邊才不會融進亮牆
+  if (E > .3) for (let k = 0; k < 2; k++) {
+    const x = 628 + k * 19, a = Math.sin(t * 2 + k * 2) * 6, s = ss(.3, .9, E);
+    const d = 'M' + x + ' 380c' + (-9 - a) + ' -10 ' + (9 + a) + ' -17 0 -27s' + (8 - a) + ' -13 ' + a * .5 + ' -21';
+    ln(d, 6.4 * s); ln(d, 3.6 * s, '#fff');
+  }
+
+  candle(E, Math.max(E, .75 * near), pool, lean, h);
+  if (showHand) hand(mx, my, -.03 + .14 * away + .1 * (1 - inn), Math.sin(t * 13) * 2.5 - 6 - 14 * Math.sin(Math.PI * away));
+  cat(relax, E, near, t);
+  puff(t);
+  inset(t);
+
+  // 頁面白邊與外框
+  I.strokeStyle = '#fff'; I.lineWidth = 28; I.lineJoin = 'miter'; I.strokeRect(0, 0, W, H);
+  I.strokeStyle = '#000'; I.lineWidth = 4; I.strokeRect(15, 15, W - 30, H - 30);
+
+  main.setTransform(1, 0, 0, 1, 0, 0);
+  screenTone();
+  main.drawImage(I.canvas, 0, 0);
+}
+
+function draw(t) {
+  t = ((Number(t) || 0) % DUR + DUR) % DUR;
+  scene(t);
+  // 結尾像翻到下一格，接回開頭的黑暗
+  if (t > 5.6) {
+    const k = ss(5.6, 5.98, t), x = mix(1090, -130, k);
+    const c = main;
+    c.save();
+    c.beginPath(); c.moveTo(x + 50, 0); c.lineTo(W + 200, 0); c.lineTo(W + 200, H); c.lineTo(x - 50, H); c.closePath(); c.clip();
+    c.drawImage(darkCtx.canvas, 0, 0);
+    c.restore();
+    c.beginPath(); c.moveTo(x + 52, -10); c.lineTo(x - 52, H + 10);
+    c.strokeStyle = '#000'; c.lineWidth = 26; c.stroke();
+    c.strokeStyle = '#fff'; c.lineWidth = 18; c.stroke();
+  }
+}
+
+buildStatic();
+scene(0);
+darkCtx.drawImage(main.canvas, 0, 0);
+
+/* ---------- 播放 ---------- */
+let auto = true, t0 = null;
+window.renderAt = function (t) { auto = false; draw(t); };  // 外部指定時間後停止自動播放
+function loop(now) {
+  if (!auto) return;
+  if (t0 === null) t0 = now;
+  draw((now - t0) / 1000);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

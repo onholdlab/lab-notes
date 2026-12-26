@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>叫 AI 畫同一題很多次</title>
+<meta name="description" content="同一段文字交給同一個 AI 很多次。滑過每一次的結果，點一張可以播放，點一個特徵可以看有幾張有。">
+<link rel="canonical" href="https://onholdlab.com/lab-notes/same-prompt-same-picture-2026-12/site/">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d7e7df,#10221d);--ink:light-dark(#12302a,#e3efe9);--mut:light-dark(#3d5a52,#a5beb5);--bt:light-dark(#1d5fe0,#8db4ff)}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.7 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;-webkit-text-size-adjust:100%}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+a{color:var(--bt);font-weight:700;text-decoration:none}:focus-visible{outline:0;color:var(--bt)}[hidden]{display:none!important}
+.in{max-width:1200px;margin:0 auto;padding-left:18px;padding-right:18px}
+.nav{display:flex;justify-content:space-between;padding-top:10px}.nav>*{min-height:44px;display:inline-flex;align-items:center;font-size:15px;color:var(--bt);font-weight:700}
+.tp{display:flex;flex-wrap:wrap;gap:0 20px;margin:6px 0 10px}.tp button{min-height:44px;font-weight:500;color:var(--mut)}.tp [aria-pressed=true]{color:var(--ink);font-weight:900}
+h1{font-size:clamp(28px,7.4vw,46px);line-height:1.3;font-weight:900;margin:4px 0 10px;text-wrap:balance}
+p{margin:0 0 14px;max-width:44em}h2{font-size:22px;line-height:1.4;font-weight:900;margin:40px 0 12px}
+.wall{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}@media(min-width:760px){.wall{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}}
+.wall button{display:block;position:relative;line-height:0;transition:opacity .3s}.wall img{display:block;width:100%;height:auto;aspect-ratio:16/9}.wall .no{opacity:.13}.wall button:focus-visible img{filter:brightness(1.25)}
+.wall .blank{line-height:1.5;display:grid;place-content:center;padding:8px;font-size:14px;color:var(--mut);aspect-ratio:16/9;text-align:center}
+.ft{display:grid;gap:0;position:sticky;bottom:0;background:var(--bg);padding:8px 0 calc(8px + env(safe-area-inset-bottom))}
+.ft p{margin:0;font-size:14px;color:var(--mut)}.ft div{display:flex;gap:0 20px;overflow-x:auto;scrollbar-width:none}.ft button{flex:none;min-height:44px;font-weight:700;white-space:nowrap;color:var(--bt)}.ft [aria-pressed=true]{color:var(--ink);font-weight:900}
+.fine{font-size:15px;color:var(--mut)}
+#play{position:fixed;inset:0;z-index:9;background:#0b1512;color:#fff;display:flex;flex-direction:column}
+#play .st{flex:1;display:grid;place-items:center;overflow:hidden}#play .fr{overflow:hidden}#play iframe{border:0;width:960px;height:540px;transform-origin:0 0;display:block;background:#0b1512}
+#play .ct{display:flex;justify-content:space-between;align-items:center;padding:6px 18px calc(12px + env(safe-area-inset-bottom))}#play button{min-height:54px;min-width:64px;font-weight:700}#play button:last-child{text-align:right}#play button:focus-visible{color:#8db4ff}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<script data-goatcounter="https://onholdlab.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+</head>
+<body>
+<div class="in"><nav class="nav"><a id="back"></a><button id="lang"></button></nav>
+<h1 id="h"></h1><p id="lead"></p><div class="tp" id="tp"></div></div>
+<main class="in" id="m"></main>
+<div id="play" role="dialog" aria-modal="true" hidden><div class="st"><div class="fr"></div></div><div class="ct"><button id="pv"></button><span id="nn"></span><button id="nx"></button><button id="cl"></button></div></div>
+<script>
+fetch('data.json').then(r=>r.json()).then(D=>{
+const $=i=>document.getElementById(i),q=new URLSearchParams(location.search);
+let saved='';try{saved=(localStorage.getItem('ohl_lang')||'').replace(/"/g,'')}catch{}
+let lang=[q.get('lang'),/\/en\//.test(document.referrer)&&'en',saved,navigator.language].filter(Boolean).map(x=>x.slice(0,2).toLowerCase()).find(x=>x==='zh'||x==='en')||'en';
+let topic=D.topics[q.get('t')]?q.get('t'):'drink',feat=-1,list=[],at=0,from;
+const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+function draw(){
+ const U=D.ui[lang],T=D.topics[topic],W=g=>T.works.filter(w=>w.g===g),dir=W('direct'),ok=dir.filter(w=>w.f);
+ document.documentElement.lang=lang==='zh'?'zh-Hant':'en';document.title=U.title;
+ $('back').textContent=U.back;$('back').href=lang==='zh'?'../':'../en/';$('lang').textContent=U.other;
+ $('h').textContent=T.said[lang];$('lead').textContent=U.lead.replace('{n}',dir.length);
+ $('tp').replaceChildren(...Object.keys(D.topics).map(k=>{const b=el('button',{type:'button',textContent:D.topics[k].name[lang],onclick(){topic=k;feat=-1;history.replaceState(null,'','?t='+k+'&lang='+lang);draw();$('h').scrollIntoView()}});b.setAttribute('aria-pressed',k===topic);return b}));
+ list=T.works.filter(w=>w.f);
+ const wall=ws=>el('div',{className:'wall'},...ws.map(w=>{
+  if(!w.f)return el('div',{className:'blank',textContent:U.blank});
+  const b=el('button',{type:'button',onclick(){from=w.id;at=list.indexOf(w);show()}},el('img',{src:'img/'+w.id+'.webp',width:480,height:270,alt:T.name[lang]+' '+(+w.id.slice(-2)),loading:'lazy'}));b.id='w-'+w.id;return b}));
+ const say=el('p',{id:'say'});say.setAttribute('role','status');
+ const row=el('div',{},...T.feats.map((f,i)=>{const b=el('button',{type:'button',textContent:f[lang],onclick(){feat=feat===i?-1:i;mark()}});b.dataset.i=i;return b}));
+ $('m').replaceChildren(el('section',{},wall(dir),el('div',{className:'ft'},say,row)),
+  el('h2',{textContent:U.goal}),el('p',{textContent:U.goal_p}),wall(W('goal')),
+  el('h2',{textContent:U.real}),el('p',{textContent:U.real_p}),wall(W('real')),
+  el('p',{className:'fine',style:'margin:40px 0 60px',textContent:U.fine}));
+ function mark(){
+  row.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',i===feat));
+  T.works.forEach(w=>{const b=$('w-'+w.id);if(b)b.classList.toggle('no',feat>=0&&!w.f[feat])});
+  say.textContent=feat<0?U.pick:U.has.replace('{n}',ok.length).replace('{k}',ok.filter(w=>w.f[feat]).length);
+ }
+ mark();
+ $('pv').textContent=U.prev;$('nx').textContent=U.next;$('cl').textContent=U.close;
+}
+const size=()=>{const s=document.querySelector('#play .st'),k=Math.min(s.clientWidth/960,s.clientHeight/540),f=s.firstElementChild;f.style.width=960*k+'px';f.style.height=540*k+'px';if(f.firstElementChild)f.firstElementChild.style.transform='scale('+k+')'};
+function show(){const w=list[at],f=el('iframe',{src:'works/'+w.id+'.html',title:D.topics[topic].name[lang]});f.setAttribute('sandbox','allow-scripts');
+ $('play').hidden=false;document.body.style.overflow='hidden';document.querySelectorAll('body>.in').forEach(e=>e.inert=true);
+ document.querySelector('#play .fr').replaceChildren(f);size();$('nn').textContent=(at+1)+' / '+list.length;$('pv').disabled=!at;$('nx').disabled=at===list.length-1;$('cl').focus({preventScroll:true})}
+function hide(){$('play').hidden=true;document.querySelector('#play .fr').replaceChildren();document.body.style.overflow='';document.querySelectorAll('body>.in').forEach(e=>e.inert=false);const b=$('w-'+list[at].id);b.focus({preventScroll:true});b.scrollIntoView({block:'nearest'})}
+$('cl').onclick=hide;$('pv').onclick=()=>{if(at){at--;show()}};$('nx').onclick=()=>{if(at<list.length-1){at++;show()}};addEventListener('resize',()=>{if(!$('play').hidden)size()});
+addEventListener('keydown',e=>{if($('play').hidden)return;if(e.key==='Escape')hide();if(e.key==='ArrowRight')$('nx').click();if(e.key==='ArrowLeft')$('pv').click()});
+$('lang').onclick=()=>{lang=lang==='zh'?'en':'zh';try{localStorage.setItem('ohl_lang',lang)}catch{}history.replaceState(null,'','?t='+topic+'&lang='+lang);draw()};
+draw();
+});
+</script>
+</body>
+</html>

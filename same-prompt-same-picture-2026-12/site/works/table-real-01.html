@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>沒有重力的早餐桌</title>
+<style>
+html,body{margin:0;height:100%;background:#06080c}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;width:960px;height:540px}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+
+<script id="vs" type="x-shader/x-vertex">#version 300 es
+void main(){
+  vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));
+  gl_Position=vec4(p*2.-1.,0.,1.);
+}
+</script>
+
+<script id="fs" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+precision highp int;
+out vec4 outColor;
+uniform vec2 uRes;
+uniform vec3 uCam;
+uniform vec4 uJ;      // 果汁球 中心+半徑
+uniform vec3 uW;      // 果汁晃動
+uniform vec4 uFilm;   // 指尖上的液珠
+uniform vec2 uNeck;   // 液頸 半徑、中段收縮量
+uniform float uBound; // 果汁包圍球半徑
+uniform vec4 uMilk;
+uniform vec4 uMilk2;
+uniform vec2 uMilkW;
+uniform vec4 uDrop;   // 飄離的咖啡滴
+uniform float uCof;
+uniform vec3 uToast; uniform mat3 uToastM;
+uniform vec3 uEgg;   uniform mat3 uEggM;
+uniform vec3 uFork;  uniform mat3 uForkM;
+uniform vec3 uHand;  uniform mat3 uHandM;
+uniform float uTouch;
+uniform float uPulse;
+uniform vec4 uCr[40];
+
+const vec3 L=normalize(vec3(-.42,.85,-.18));
+const vec3 MUG=vec3(-1.7,0.,.2);
+const vec3 PLATE=vec3(-.5,0.,.3);
+const vec3 SPOON=vec3(.36,.035,.36);
+const vec3 POUCH=vec3(1.62,0.,.0);
+const vec2 WC=vec2(-.45,1.5);
+bool fMug,fMilk,fToast,fEgg,fFork,fHand,fSpoon,fWall,fPouch,fRail;
+
+float hash(vec3 p){
+  p=fract(p*.1031); p+=dot(p,p.zyx+31.32);
+  return fract((p.x+p.y)*p.z);
+}
+float noise(vec3 p){
+  vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+  return mix(
+    mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
+    mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);
+}
+float fbm(vec3 p){
+  float s=0.,a=.5;
+  for(int i=0;i<4;i++){ s+=a*noise(p); p=p*2.03+7.1; a*=.5; }
+  return s;
+}
+float smin(float a,float b,float k){
+  float h=max(k-abs(a-b),0.)/k;
+  return min(a,b)-h*h*k*.25;
+}
+float rr(vec2 p,vec2 b,float r){
+  vec2 q=abs(p)-b+r;
+  return length(max(q,0.))+min(max(q.x,q.y),0.)-r;
+}
+float ext(float d,float y,float h,float r){
+  vec2 w=vec2(d+r,abs(y)-h+r);
+  return min(max(w.x,w.y),0.)+length(max(w,0.))-r;
+}
+float cap(vec3 p,vec3 a,vec3 b,float r1,float r2){
+  vec3 pa=p-a,ba=b-a;
+  float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);
+  return length(pa-ba*h)-mix(r1,r2,h);
+}
+float cup(vec2 q){
+  float o=rr(q-vec2(0.,.25),vec2(.27,.25),.035);
+  float i=rr(q-vec2(0.,.36),vec2(.235,.32),.05);
+  return max(o,-i);
+}
+void U(inout vec2 r,float d,float id){ if(d<r.x) r=vec2(d,id); }
+
+// ---- 果汁：晃動的球 + 黏在指尖的液頸與液珠 ----
+float juice(vec3 p){
+  vec3 q=p-uJ.xyz; float l=length(q); vec3 n=q/max(l,.001);
+  float c=n.x;
+  float r=uJ.w*(1.+uW.x*(1.5*c*c-.5)+uW.y*(2.5*c*c*c-1.5*c)+uW.z*(n.y*n.y-n.z*n.z+n.x*n.y));
+  float d=l-r;
+  if(uTouch>0.){
+    vec3 a=uJ.xyz+normalize(uFilm.xyz-uJ.xyz)*uJ.w*.75,ba=uFilm.xyz-a;
+    float h=clamp(dot(p-a,ba)/dot(ba,ba),0.,1.);
+    float nk=length(p-a-ba*h)-(uNeck.x-uNeck.y*4.*h*(1.-h));
+    d=smin(d,nk,.12);
+    d=smin(d,length(p-uFilm.xyz)-uFilm.w,.09);
+  }
+  return d*.78;
+}
+vec3 juiceN(vec3 p){
+  vec2 e=vec2(.004,-.004);
+  return normalize(e.xyy*juice(p+e.xyy)+e.yyx*juice(p+e.yyx)+e.yxy*juice(p+e.yxy)+e.xxx*juice(p+e.xxx));
+}
+
+// ---- 手：指尖在原點，手臂往 +x ----
+vec2 hand(vec3 p){
+  vec3 v=(p-uHand)*uHandM;
+  float d=cap(v,vec3(0),vec3(.17,.045,0.),.052,.059);
+  d=smin(d,cap(v,vec3(.17,.045,0.),vec3(.36,.06,0.),.059,.066),.02);
+  d=smin(d,cap(v,vec3(.36,.06,0.),vec3(.62,.02,-.01),.064,.078),.03);
+  float o=cap(v,vec3(.62,.03,-.14),vec3(.34,.0,-.14),.077,.064);
+  o=smin(o,cap(v,vec3(.34,.0,-.14),vec3(.31,-.17,-.13),.063,.056),.02);
+  o=min(o,cap(v,vec3(.31,-.17,-.13),vec3(.43,-.25,-.12),.056,.05));
+  float g=cap(v,vec3(.65,.02,-.27),vec3(.41,-.04,-.27),.072,.06);
+  g=smin(g,cap(v,vec3(.41,-.04,-.27),vec3(.41,-.21,-.25),.059,.052),.02);
+  float k=cap(v,vec3(.7,0.,-.38),vec3(.52,-.06,-.37),.064,.053);
+  k=smin(k,cap(v,vec3(.52,-.06,-.37),vec3(.54,-.2,-.35),.052,.045),.02);
+  d=min(d,min(o,min(g,k)));
+  vec3 b=abs(v-vec3(.84,-.03,-.17))-vec3(.16,.02,.14);
+  float palm=length(max(b,0.))+min(max(b.x,max(b.y,b.z)),0.)-.078;
+  d=smin(d,palm,.075);
+  float th=cap(v,vec3(.96,-.09,-.03),vec3(.74,-.16,.075),.09,.072);
+  th=smin(th,cap(v,vec3(.74,-.16,.075),vec3(.56,-.17,.075),.068,.059),.03);
+  th=smin(th,cap(v,vec3(.56,-.17,.075),vec3(.42,-.13,.055),.058,.045),.02);
+  d=smin(d,th,.055);
+  d=smin(d,cap(v,vec3(.95,-.03,-.16),vec3(1.4,-.04,-.16),.115,.125),.1);
+  vec2 r=vec2(d,11.);
+  float s=cap(v,vec3(1.36,-.04,-.16),vec3(3.1,-.06,-.16),.18,.27);
+  s=max(s,1.29-v.x);
+  s+=.008*sin(v.x*24.+2.*sin(v.y*8.+v.x*5.))*smoothstep(1.42,1.6,v.x);
+  U(r,s*.9,12.);
+  return r;
+}
+float biteD(vec2 p){
+  return min(length(p-vec2(.31,.29))-.1,min(length(p-vec2(.19,.34))-.09,length(p-vec2(.35,.16))-.085));
+}
+float bread(vec2 p){
+  float d=smin(rr(p-vec2(0.,-.05),vec2(.27,.26),.07),rr(p-vec2(0.,.17),vec2(.325,.13),.12),.05);
+  return max(d,-biteD(p));
+}
+float forkZ(float x){ return .38*x*x-.03; }
+
+vec2 map(vec3 p){
+  vec2 r=vec2(p.y+1.9,3.);
+  // 艙壁與觀景窗
+  float w=rr(p.xy-WC,vec2(2.5,1.15),.62);
+  U(r,max(p.z+2.9,-w),2.);
+  U(r,max(abs(w-.07)-.08,abs(p.z+2.88)-.1)-.015,13.);
+  U(r,max(max(abs(abs(p.x-WC.x)-.92)-.035,abs(p.z+2.97)-.05),w),13.);
+  // 桌子
+  float tb=rr(p.xz,vec2(2.2,1.15),.45);
+  U(r,ext(tb,p.y+.06,.06,.03),1.);
+  U(r,max(length(p.xz)-.17-.12*smoothstep(-.6,-.1,p.y),p.y+.1)*.8,13.);
+  if(fMug){
+    vec3 q=p-MUG;
+    float d=cup(vec2(length(q.xz),q.y));
+    vec2 h=vec2(length(q.xy-vec2(-.29,.26))-.13,q.z);
+    float hd=max(length(h)-.034,q.x+.25);
+    U(r,smin(d,hd,.03),4.);
+    // 杯口鼓起的咖啡、爬到杯外壁的一團、飄離的一滴
+    vec3 c=q-vec3(0.,.44,0.); c.y/=1.+uCof;
+    float cf=length(c)-.238;
+    float cl=cap(q,vec3(.155,.50,.205),vec3(.172,.36,.236),.05,.062);
+    cf=smin(cf,cl,.07);
+    cf=smin(cf,length(p-uDrop.xyz)-uDrop.w,.11);
+    U(r,cf*.85,5.);
+  }
+  if(fMilk){
+    vec3 q=p-uMilk.xyz; float l=length(q); vec3 n=q/max(l,.001);
+    float d=l-uMilk.w*(1.+uMilkW.x*(1.5*n.y*n.y-.5)+uMilkW.y*(2.5*n.x*n.x*n.x-1.5*n.x));
+    d=smin(d,length(p-uMilk2.xyz)-uMilk2.w,.12);
+    U(r,d*.8,6.);
+  }
+  if(fToast){
+    vec3 q=(p-uToast)*uToastM;
+    U(r,ext(bread(q.xy),q.z,.052,.022)*.93,7.);
+  }
+  if(fEgg){
+    vec3 q=p-PLATE; float l=length(q.xz);
+    U(r,ext(l-.5,q.y-.035-.055*smoothstep(.28,.5,l),.017,.014)*.9,9.);
+    q=(p-uEgg)*uEggM;
+    float a=atan(q.z,q.x); l=length(q.xz);
+    float R=.31+.035*sin(a*3.+.4)+.022*sin(a*5.+1.7)+.01*sin(a*9.);
+    float d=ext(l-R,q.y-.025*sin(a*2.+1.)*smoothstep(.1,.35,l),.032,.031)*.78;
+    U(r,d,8.);
+    vec3 y=q-vec3(.03,.035,.01); y.y*=1.45;
+    U(r,(length(y)-.125)*.68,15.);
+  }
+  if(fFork){
+    vec3 q=(p-uFork)*uForkM;
+    q.z-=forkZ(q.x);
+    float hw=mix(.040,.016,smoothstep(-.42,.1,q.x));
+    vec3 b=abs(q-vec3(-.17,0.,0.))-vec3(.32,hw,.010);
+    float d=length(max(b,0.))+min(max(b.x,max(b.y,b.z)),0.)-.009;
+    b=abs(q-vec3(.21,0.,0.))-vec3(.055,.055,.004);
+    d=smin(d,length(max(b,0.))+min(max(b.x,max(b.y,b.z)),0.)-.016,.05);
+    float ty=abs(abs(q.y)-.043)-.0215;
+    b=vec3(abs(q.x-.36)-.12,abs(ty)-.004,abs(q.z)-.003);
+    d=min(d,length(max(b,0.))+min(max(b.x,max(b.y,b.z)),0.)-.008);
+    U(r,d*.85,10.);
+  }
+  if(fSpoon){
+    vec3 q=(p-SPOON)*.8;
+    float d=cap(q,vec3(0.,.0,.34),vec3(0.,.012,-.17),.022,.014);
+    vec3 e=(q-vec3(0.,.01,-.26))/vec3(.08,.026,.115);
+    float k=(length(e)-1.)*.026;
+    U(r,smin(d,k,.02)*1.2,10.);
+  }
+  if(fPouch){
+    vec3 q=p-POUCH;
+    float th=mix(.105,.012,smoothstep(.04,.42,q.y));
+    vec3 b=abs(q-vec3(0.,.225,0.))-vec3(.17,.21,th)+vec3(.018,.018,0.);
+    float d=length(max(b,0.))+min(max(b.x,max(b.y,b.z)),0.)-.018;
+    d+=.006*sin(q.y*30.+q.x*17.)*smoothstep(.4,.2,q.y);
+    U(r,d*.75,18.);
+    float s=min(cap(q,vec3(.05,.38,0.),vec3(.05,.56,0.),.015,.015),cap(q,vec3(.05,.56,0.),vec3(.13,.63,.03),.015,.015));
+    U(r,s,4.);
+    U(r,length(q-vec3(.145,.645,.035))-.036,15.);
+  }
+  if(fHand){ vec2 h=hand(p); U(r,h.x,h.y); }
+  if(fWall){
+    vec3 q=p-vec3(3.3,.98,-2.9); float s=sign(q.x); q.x=abs(q.x)-.38;
+    U(r,cup(vec2(length(q.xy),q.z)),s<0.?16.:4.);
+  }
+  if(fRail){
+    vec3 q=p-vec3(-3.95,.45,-2.7);
+    float d=cap(q,vec3(-.5,0.,0.),vec3(.5,0.,0.),.042,.042);
+    vec3 e=vec3(abs(q.x)-.42,q.y,q.z);
+    d=smin(d,cap(e,vec3(0),vec3(0.,0.,-.2),.045,.07),.03);
+    U(r,d,17.);
+  }
+  return r;
+}
+bool rb(vec3 o,vec3 d,vec3 c,float r){
+  vec3 q=c-o; q-=d*max(dot(q,d),0.);
+  return dot(q,q)<r*r;
+}
+void cull(vec3 o,vec3 d){
+  fMug=rb(o,d,MUG+vec3(0.,.55,0.),.85);
+  fMilk=rb(o,d,uMilk.xyz,.62);
+  fToast=rb(o,d,uToast,.54);
+  fEgg=rb(o,d,PLATE+vec3(0.,.3,0.),.72);
+  fFork=rb(o,d,uFork,.62);
+  fSpoon=rb(o,d,SPOON,.56);
+  fHand=rb(o,d,uHand+uHandM*vec3(1.45,-.05,-.1),1.62);
+  fWall=rb(o,d,vec3(3.3,.98,-2.7),.85);
+  fPouch=rb(o,d,POUCH+vec3(0.,.33,0.),.48);
+  fRail=rb(o,d,vec3(-3.95,.45,-2.75),.7);
+}
+vec2 trace(vec3 ro,vec3 rd){
+  cull(ro,rd);
+  float t=.01;
+  for(int i=0;i<110;i++){
+    vec3 p=ro+rd*t;
+    if(p.z<-3.25) return vec2(t,-1.);
+    vec2 h=map(p);
+    if(h.x<.0006+.00025*t) return vec2(t,h.y);
+    t+=h.x*.95;
+    if(t>16.) break;
+  }
+  return vec2(16.,0.);
+}
+vec3 normal(vec3 p,float t){
+  float e=.0009+.0003*t; vec3 n=vec3(0);
+  for(int i=0;i<4;i++){
+    vec3 k=.5773*(2.*vec3(float(((i+3)>>1)&1),float((i>>1)&1),float(i&1))-1.);
+    n+=k*map(p+k*e).x;
+  }
+  return normalize(n);
+}
+float shadow(vec3 p){
+  cull(p,L);
+  float r=1.,t=.02;
+  for(int i=0;i<30;i++){
+    float d=map(p+L*t).x;
+    r=min(r,11.*d/t);
+    if(r<.01||t>2.8) break;
+    t+=clamp(d,.018,.2);
+  }
+  r=clamp(r,0.,1.); return r*r*(3.-2.*r);
+}
+float occl(vec3 p,vec3 n){
+  cull(p,n);
+  float o=0.,s=1.;
+  for(int i=1;i<=4;i++){
+    float h=.055*float(i*i)*.6+.01;
+    o+=(h-map(p+n*h).x)*s; s*=.62;
+  }
+  return clamp(1.-1.7*o,0.,1.);
+}
+float box(vec2 p,vec2 b,float s){
+  vec2 q=smoothstep(b+s,b-s,abs(p)); return q.x*q.y;
+}
+vec2 rot(vec2 p,float a){ float c=cos(a),s=sin(a); return vec2(c*p.x+s*p.y,-s*p.x+c*p.y); }
+
+// 反射用的艙內環境
+vec3 env(vec3 d){
+  vec3 c=mix(vec3(.07,.08,.105),vec3(.34,.39,.47),smoothstep(-.6,.9,d.y));
+  c=mix(c,vec3(.30,.21,.14),smoothstep(.0,-.8,d.y)*.7);
+  if(d.y>.05){
+    vec2 q=d.xz/d.y;
+    c+=vec3(3.3,2.9,2.35)*box(q-vec2(-.55,.25),vec2(.5,.2),.05);
+    c+=vec3(1.1,1.45,1.8)*box(q-vec2(1.2,.7),vec2(.2,.65),.06);
+  }
+  if(d.z<-.05){
+    vec2 q=d.xy/-d.z;
+    c+=vec3(.55,.95,1.5)*box(q-vec2(-.1,.2),vec2(.75,.28),.06);
+  }
+  return c;
+}
+// 窗外
+vec3 space(vec3 rd){
+  vec2 u=rd.xy/-rd.z;
+  vec2 q=u-vec2(.12,-1.835);
+  float r=length(q),R=1.735,e=r-R;
+  vec3 c=vec3(.004,.008,.02);
+  vec2 g=floor(u*85.),f=fract(u*85.)-.5;
+  float h=hash(vec3(g,3.));
+  if(h>.962){
+    vec2 o=(vec2(hash(vec3(g,5.)),hash(vec3(g,8.)))-.5)*.6;
+    c+=mix(vec3(.7,.85,1.),vec3(1.,.85,.7),hash(vec3(g,1.)))*smoothstep(.16,.02,length(f-o))*(.25+1.1*hash(vec3(g,9.)));
+  }
+  float a=q.x/r, dawn=exp(-pow((a+.175)*8.,2.));
+  float x=max(e,0.);
+  c+=vec3(.10,.36,.9)*(exp(-x*46.)*.85+exp(-x*15.)*.10);
+  c+=vec3(1.,.46,.16)*dawn*(exp(-x*52.)*1.3+exp(-x*17.)*.18);
+  if(e<.0){
+    float z=sqrt(max(1.-r*r/(R*R),0.));
+    vec3 s=vec3(q.x*4.5,z*9.,2.);
+    float w=fbm(s*1.1+fbm(s*.8)*2.2);
+    float land=smoothstep(.5,.56,fbm(s*.55+20.));
+    vec3 g2=mix(vec3(.012,.07,.19),vec3(.11,.12,.08),land);
+    g2=mix(g2,vec3(.50,.56,.63),smoothstep(.45,.72,w)*.85);
+    g2*=.55+.55*dawn;
+    float limb=pow(1.-z,3.5);
+    g2+=vec3(.12,.38,.9)*limb*.65+vec3(1.,.42,.14)*dawn*limb*.65;
+    c=mix(c,g2,smoothstep(0.,-.004,e));
+  }
+  return c;
+}
+float ripplePad(vec3 p,float d){
+  return smoothstep(.012,-.012,d+.018*(noise(p*85.)-.5));
+}
+// 牆上隨手貼的照片與便條，方向各自不同
+void note(inout vec3 alb,vec2 p,vec2 c,float a,vec2 s,vec3 col,float photo){
+  vec2 q=rot(p-c,a);
+  alb*=1.-.45*box(q-vec2(.02,-.025),s+.012,.03);
+  float m=box(q,s,.005);
+  vec3 k=col;
+  if(photo>.5){
+    float in1=box(q-vec2(0.,.025),s-vec2(.03,.055),.004);
+    vec3 pic=mix(vec3(.05,.12,.28),vec3(.75,.38,.16),smoothstep(-.08,.12,q.y+.05*sin(q.x*18.)));
+    pic=mix(pic,vec3(.85,.75,.5),smoothstep(.045,.038,length(q-vec2(.05,.06))));
+    k=mix(vec3(.74,.73,.69),pic,in1);
+  }else k*=.88+.3*smoothstep(-s.y,s.y,q.y);
+  alb=mix(alb,k,m);
+  alb=mix(alb,vec3(.16,.19,.21),box(q-vec2(0.,s.y),vec2(.05,.018),.004));
+}
+
+void main(){
+  vec2 uv=(2.*gl_FragCoord.xy-uRes)/uRes.y;
+  vec3 ro=uCam,ta=vec3(.03,.84,0.);
+  vec3 ww=normalize(ta-ro),uu=normalize(cross(ww,vec3(0,1,0))),vv=cross(uu,ww);
+  vec3 rd=normalize(uv.x*uu+uv.y*vv+2.9*ww);
+  vec3 ro0=ro,rd0=rd,col=vec3(0),att=vec3(1);
+  float first=16.; bool inJ=false;
+
+  for(int bounce=0;bounce<3;bounce++){
+    vec2 h=trace(ro,rd);
+    // 果汁折射
+    if(!inJ && rb(ro,rd,uJ.xyz,uBound)){
+      float mid=dot(uJ.xyz-ro,rd),t=max(mid-uBound,.0),tEnd=min(h.x,mid+uBound); bool hit=false;
+      for(int i=0;i<60;i++){
+        float d=juice(ro+rd*t);
+        if(d<.0012){hit=true;break;}
+        t+=d; if(t>tEnd) break;
+      }
+      if(hit&&t<h.x){
+        inJ=true;
+        if(bounce==0) first=t;
+        vec3 p=ro+rd*t,n=juiceN(p),rf=reflect(rd,n);
+        float fr=.025+.975*pow(1.-clamp(dot(n,-rd),0.,1.),5.);
+        col+=att*(env(rf)*fr*1.15+vec3(1.,.92,.8)*5.*pow(max(dot(rf,L),0.),420.));
+        vec3 ri=refract(rd,n,1./1.33),q=p-n*.006;
+        float th=0.; bool fin=false;
+        for(int i=0;i<40;i++){
+          float d=-juice(q);
+          if(uTouch>.0){
+            float hd=hand(q).x;
+            if(hd<.003){fin=true;break;}
+            d=min(d,hd);
+          }
+          if(d<.0015) break;
+          d=max(d,.003); q+=ri*d; th+=d;
+        }
+        // 柳橙汁帶果肉，混濁但邊緣仍透光
+        float glow=pow(clamp(dot(n,-L)*.5+.5,0.,1.),2.);
+        float lit=max(dot(n,L),0.);
+        vec3 pq=p-uJ.xyz;
+        float pulp=.70+.60*fbm(pq*8.);
+        float fib=smoothstep(.66,.78,noise(vec3(pq.x*34.,pq.y*13.,pq.z*24.)));
+        vec3 sc=vec3(1.,.225,.010)*(.40+.85*glow+.35*lit)*pulp;
+        sc+=vec3(.32,.13,.015)*fib;
+        vec3 ab=exp(-th*vec3(.7,2.3,7.));
+        col+=att*(1.-fr)*sc*(1.-exp(-th*1.9));
+        att*=(1.-fr)*ab;
+        if(fin){ ro=q-ri*.012; rd=ri; }
+        else{
+          vec3 n2=-juiceN(q),o=refract(ri,n2,1.33);
+          if(dot(o,o)<.1) o=reflect(ri,n2);
+          rd=normalize(o); ro=q-n2*.012;
+        }
+        continue;
+      }
+    }
+    if(bounce==0) first=h.x;
+    if(h.y<-.5){ col+=att*space(rd); break; }
+    if(h.y<.5){ col+=att*env(rd); break; }
+
+    vec3 p=ro+rd*h.x,n=normal(p,h.x),v=-rd;
+    float id=h.y;
+    vec3 alb=vec3(.5),em=vec3(0); float gloss=60.,spec=.25,sss=0.,refl=0.; bool metal=false;
+    vec3 sc=vec3(1.,.4,.25);
+
+    if(id<1.5){                                  // 桌面：用舊的木紋貼皮
+      float e=rr(p.xz,vec2(2.2,1.15),.45);
+      float gr=fbm(vec3(p.x*1.5+.4*noise(p*2.),p.z*20.,3.));
+      alb=mix(vec3(.20,.115,.06),vec3(.38,.25,.145),smoothstep(.25,.7,gr));
+      alb*=.93+.12*noise(p*vec3(6.,1.,130.));
+      alb*=1.-.55*smoothstep(.010,.003,abs(e+.12));
+      // 手肘常靠的地方磨得比較白
+      float worn=smoothstep(.62,1.05,p.z)*fbm(vec3(p.xz*2.6,7.));
+      alb=mix(alb,vec3(.46,.37,.27),worn*.6);
+      float s1=smoothstep(.70,.76,noise(vec3(p.x*5.+p.z*3.,p.z*60.-p.x*22.,1.)));
+      float s2=smoothstep(.73,.78,noise(vec3(p.x*4.-p.z*3.,p.z*52.+p.x*30.,6.)));
+      alb=mix(alb,vec3(.52,.42,.31),max(s1,s2)*.42);
+      float st=length(p.xz-vec2(-1.22,.83));
+      alb*=1.-.5*smoothstep(.020,.006,abs(st-.21))*smoothstep(.25,.5,noise(p*9.));
+      float pdD=length(p.xz-MUG.xz)-.37;
+      pdD=min(pdD,rr(p.xz-PLATE.xz,vec2(.61,.57),.15));
+      pdD=min(pdD,rr(p.xz-SPOON.xz,vec2(.145,.50),.06));
+      pdD=min(pdD,rr(p.xz-POUCH.xz,vec2(.29,.24),.08));
+      float pd=n.y<.7?0.:ripplePad(p,pdD);
+      vec3 fz=vec3(.085,.15,.175)*(.55+.95*noise(p*95.));
+      fz=mix(fz,vec3(.34,.40,.40),smoothstep(.010,.004,abs(pdD+.035))*step(.35,noise(p*28.)));
+      alb=mix(alb,fz,pd);
+      gloss=mix(110.,8.,pd); spec=mix(.35,.02,pd);
+      refl=n.y>.8?(1.-pd)*(1.-.6*worn):0.;
+      if(n.y<.5) em=vec3(.12,.85,1.)*1.3*smoothstep(.018,.006,abs(p.y+.06));
+    }else if(id<2.5){                            // 艙壁
+      vec2 g=p.xy*vec2(.75,.8)+vec2(.18,.28),f=abs(fract(g)-.5);
+      float ln=smoothstep(.482,.493,max(f.x,f.y));
+      float tone=hash(vec3(floor(g),2.));
+      alb=mix(vec3(.21,.27,.33),vec3(.31,.36,.40),tone)*(.90+.16*noise(p*9.));
+      alb*=1.-.6*ln;
+      vec2 b=abs(f-vec2(.43));
+      alb*=1.-.55*smoothstep(.016,.01,length(b));
+      float vent=box(p.xy-vec2(3.35,2.17),vec2(.62,.32),.01);
+      alb=mix(alb,vec3(.035,.045,.055)+.24*smoothstep(-.1,.5,sin(p.y*62.)),vent);
+      alb=mix(alb,vec3(.75,.30,.07),box(p.xy-vec2(3.35,1.72),vec2(.62,.018),.004));
+      note(alb,p.xy,vec2(-4.02,1.92),.16,vec2(.25,.21),vec3(1),1.);
+      note(alb,p.xy,vec2(-3.58,1.45),1.72,vec2(.21,.18),vec3(1),1.);
+      note(alb,p.xy,vec2(-4.15,1.30),-.22,vec2(.15,.15),vec3(.85,.58,.12),0.);
+      note(alb,p.xy,vec2(-3.80,1.02),2.9,vec2(.13,.13),vec3(.20,.55,.52),0.);
+      note(alb,p.xy,vec2(4.30,1.52),-.35,vec2(.14,.14),vec3(.85,.40,.22),0.);
+      em+=vec3(1.,.67,.36)*2.*box(p.xy-vec2(-.45,.02),vec2(2.3,.018),.008);
+      em+=alb*vec3(1.,.62,.32)*1.7*exp(-abs(p.y-.02)*2.8)*smoothstep(3.6,1.7,abs(p.x+.45));
+      float led=smoothstep(.026,.014,length(p.xy-vec2(2.55,1.72)));
+      em+=vec3(.2,1.,.65)*led*(.7+1.1*uPulse);
+      spec=.12;gloss=24.;
+    }else if(id<3.5){                            // 地板
+      vec2 f=abs(fract(p.xz*.8)-.5);
+      alb=vec3(.085,.10,.125)*(1.-.6*smoothstep(.475,.49,max(f.x,f.y)));
+      spec=.15;gloss=18.;
+    }else if(id<4.5){                            // 白瓷
+      alb=vec3(.62,.60,.55);
+      if(p.x<-1.) alb=mix(alb,vec3(.70,.22,.07),smoothstep(.006,.0,abs(p.y-.13)-.035));
+      spec=.55;gloss=180.;
+    }else if(id<5.5){                            // 咖啡：近黑、邊緣透琥珀色
+      alb=vec3(.026,.009,.0035);
+      vec3 dq=p-uDrop.xyz;
+      vec3 q=(length(dq)<uDrop.w*1.12?dq+3.:p-MUG)*15.;
+      vec3 c=floor(q),f=fract(q)-.5;
+      float hh=hash(c),rad=.20+.20*hash(c+9.),bl=length(f);
+      if(hh>.66){
+        float ring=smoothstep(.09,.02,abs(bl-rad));
+        float ins=smoothstep(rad,rad-.08,bl);
+        alb+=vec3(.36,.19,.075)*ring+vec3(.075,.032,.010)*ins;
+        n=normalize(n+f*ins*.9);
+      }
+      float ed=pow(1.-clamp(dot(n,v),0.,1.),2.2);
+      em=vec3(.40,.105,.018)*ed*.75;
+      float ds=smoothstep(uDrop.w*1.2,uDrop.w*.9,length(dq))*smoothstep(.62,.85,p.y);
+      em+=vec3(.20,.055,.010)*ds*(.4+.6*clamp(-n.y*.5+.5,0.,1.));
+      spec=1.5;gloss=420.;
+    }else if(id<6.5){                            // 牛奶
+      alb=vec3(.70,.675,.62);spec=.75;gloss=260.;sss=.5;sc=vec3(1.,.88,.72);
+    }else if(id<7.5){                            // 吐司
+      vec3 q=(p-uToast)*uToastM; float d=bread(q.xy);
+      vec3 c1=mix(vec3(.72,.43,.18),vec3(.42,.18,.05),smoothstep(.32,.72,fbm(q*7.+3.)));
+      float pore=fbm(q*42.);
+      c1*=.62+.72*pore;
+      float bite=biteD(q.xy);
+      float crust=smoothstep(-.045,-.012,d)*smoothstep(.0,.04,bite);
+      alb=mix(c1,vec3(.30,.11,.03),crust);
+      float in1=smoothstep(.02,.0,bite)*step(abs(q.z),.043);
+      alb=mix(alb,vec3(.80,.62,.37)*(.65+.6*pore),in1);
+      vec3 bn=vec3(noise(q*55.),noise(q*55.+9.),noise(q*55.+21.))-.5;
+      n=normalize(n+bn*.55);
+      spec=.05;gloss=9.;
+    }else if(id<8.5){                            // 蛋白
+      vec3 q=(p-uEgg)*uEggM; float l=length(q.xz);
+      alb=mix(vec3(.72,.70,.63),vec3(.55,.27,.08),smoothstep(.27,.36,l+.05*noise(q*28.))*.75);
+      n=normalize(n+(vec3(noise(q*20.),noise(q*20.+5.),noise(q*20.+11.))-.5)*.2);
+      spec=.38;gloss=70.;sss=.35;sc=vec3(1.,.85,.62);
+    }else if(id<9.5){                            // 盤子
+      float l=length(p.xz-PLATE.xz);
+      alb=mix(vec3(.10,.24,.29),vec3(.58,.60,.57),smoothstep(.022,.016,abs(l-.45)));
+      alb=mix(alb,vec3(.15,.31,.35),smoothstep(.42,.41,l));
+      spec=.5;gloss=130.;
+    }else if(id<10.5){                           // 金屬；叉柄兩面不同色，翻面才看得出來
+      metal=true;alb=vec3(.86,.86,.84);gloss=240.;spec=2.;
+      vec3 q=p-uFork;
+      if(dot(q,q)<.4){
+        q=q*uForkM;
+        if(q.x<-.08){
+          metal=false;
+          alb=(q.z-forkZ(q.x))>0.?vec3(.88,.25,.045):vec3(.045,.38,.42);
+          spec=.45;gloss=90.;
+        }
+      }
+    }else if(id<11.5){                           // 皮膚
+      vec3 q=(p-uHand)*uHandM;
+      alb=vec3(.56,.31,.20)*(.92+.16*fbm(q*16.));
+      float kn=exp(-pow((q.x-.17)*28.,2.))+exp(-pow((q.x-.36)*24.,2.));
+      alb*=1.-.13*kn*smoothstep(.0,.09,q.y)*(.5+.5*sin(q.x*260.));
+      float nail=length((q-vec3(.026,.047,0.))/vec3(.045,.03,.036));
+      alb=mix(alb,vec3(.74,.48,.39),smoothstep(1.05,.9,nail));
+      spec=mix(.13,.45,smoothstep(1.05,.9,nail));gloss=32.;sss=.32;sc=vec3(.95,.25,.12);
+    }else if(id<12.5){                           // 袖子
+      vec3 q=(p-uHand)*uHandM;
+      alb=vec3(.12,.24,.30)*(.84+.25*noise(q*95.));
+      alb=mix(alb,vec3(.83,.32,.075),smoothstep(.006,.0,abs(q.x-1.60)-.035));
+      alb*=1.-.45*smoothstep(.009,.003,abs(q.x-1.42));
+      spec=.05;gloss=10.;
+    }else if(id<13.5){                           // 結構
+      alb=vec3(.36,.41,.46);spec=.5;gloss=50.;
+    }else if(id<15.5){                           // 蛋黃、吸管口的果汁珠
+      alb=vec3(.95,.36,.018);spec=.65;gloss=190.;sss=.4;sc=vec3(1.,.38,.02);
+    }else if(id<16.5){ alb=vec3(.70,.27,.10);spec=.4;gloss=100.;
+    }else if(id<17.5){                           // 磨掉漆的扶手
+      float wr=smoothstep(.42,.62,fbm(p*vec3(5.,14.,14.)))*smoothstep(.42,.1,abs(p.x+3.95));
+      alb=mix(vec3(.90,.46,.06),vec3(.62,.64,.64),wr);spec=.5;gloss=60.;
+    }else{                                       // 果汁包
+      vec3 q=p-POUCH;
+      alb=vec3(.48,.51,.53);
+      alb=mix(alb,vec3(.88,.30,.03),smoothstep(.005,.0,abs(q.y-.2)-.075));
+      alb=mix(alb,vec3(.95,.68,.20),smoothstep(.05,.044,length(q.xy-vec2(0.,.2))));
+      alb*=1.-.4*smoothstep(.008,.003,abs(q.y-.385));
+      spec=.8;gloss=70.;
+    }
+
+    bool back=(id>1.5&&id<3.5)||p.z<-2.;
+    float ndl=dot(n,L),sh=0.,ao=1.;
+    vec3 tint=vec3(1);
+    if(!back){
+      ao=occl(p+n*.002,n);
+      sh=(ndl>0.||sss>0.)?shadow(p+n*.008):0.;
+      // 果汁把陽光聚成橙色光斑
+      vec3 oc=uJ.xyz-p; float along=dot(oc,L);
+      if(along>0.){
+        float dl=length(oc-L*along);
+        float edge=uJ.w*(1.+uW.x*.6);
+        vec3 ca=vec3(1.,.36,.035)*(.38+2.6*exp(-dl*dl/.022)+.5*smoothstep(.1,.0,abs(dl-.31)));
+        tint=mix(vec3(1),ca,smoothstep(edge+.02,edge-.05,dl));
+      }
+    }else if(id>2.5){
+      ao=.55+.45*smoothstep(-2.9,-2.3,p.z);
+    }
+    vec3 key=vec3(2.9,2.3,1.62)*sh*tint;
+    vec3 amb=mix(vec3(.17,.14,.12),vec3(.36,.43,.55),n.y*.5+.5)*ao;
+    float fil=max(dot(n,normalize(vec3(.55,.35,.8))),0.);
+    float rim=max(dot(n,normalize(vec3(.1,.25,-1.))),0.);
+    amb+=vec3(.32,.40,.52)*fil*(.4+.6*ao)+vec3(.22,.48,.85)*rim*ao*.8;
+    if(back) amb*=.55;
+    vec3 r=reflect(rd,n);
+    float nv=clamp(dot(n,v),0.,1.),fr=pow(1.-nv,5.);
+    vec3 hv=normalize(L+v);
+    float sp=pow(max(dot(n,hv),0.),gloss)*step(0.,ndl);
+    vec3 c;
+    if(metal){
+      c=env(r)*alb*(1.15+.6*fr)*(.35+.65*ao)+key*sp*spec+alb*amb*.16;
+    }else{
+      c=alb*(key*max(ndl,0.)*.88+amb);
+      if(sss>0.){
+        float wr=clamp((ndl+.65)/1.65,0.,1.)-max(ndl,0.);
+        c+=alb*sc*sss*(vec3(2.9,2.3,1.6)*tint*wr*(.35+.65*sh)*.75+.16*ao);
+      }
+      c+=key*sp*spec;
+      if(refl<.01) c+=env(r)*(.045+.65*fr)*spec*(back?.35:1.3)*ao;
+    }
+    c+=em;
+    float fz=exp(-max(h.x-6.,0.)*.055);
+    c=mix(vec3(.07,.10,.15),c,bounce==0?fz:1.);
+    if(refl>.01&&bounce<2){
+      float f=(.05+.55*fr)*refl;
+      col+=att*c*(1.-f); att*=f; ro=p+n*.012; rd=r;
+      if(max(att.x,max(att.y,att.z))<.02) break;
+      continue;
+    }
+    col+=att*c; break;
+  }
+
+  // 麵包屑
+  for(int i=0;i<40;i++){
+    float r=uCr[i].w;
+    if(r<.0005) continue;
+    vec3 oc=uCr[i].xyz-ro0; float b=dot(oc,rd0);
+    if(b>first) continue;
+    vec3 q=rd0*b-oc; float px=b/(uRes.y*1.45),l=length(q);
+    if(l>r*1.6+px*2.) continue;
+    float d=l*(1.+.28*sin(atan(q.y,q.x)*3.+float(i)*2.));
+    float a=smoothstep(r+px,r-px,d);
+    vec3 cc=vec3(.86,.47,.17)*(.65+.65*clamp(dot(q/r,normalize(vec3(-.4,.85,0.))),-.6,1.));
+    col=mix(col,cc,a);
+  }
+  // 窗邊光暈與色調
+  col+=vec3(.05,.09,.15)*exp(-dot(uv-vec2(-.15,.42),uv-vec2(-.15,.42))*1.3)*.2;
+  col+=vec3(.17,.085,.03)*exp(-length(uv-vec2(-1.65,1.05))*1.35)*.75;
+  col*=.92;
+  col=clamp((col*(2.51*col+.03))/(col*(2.43*col+.59)+.14),0.,1.);
+  outColor=vec4(pow(col,vec3(.4545)),1.);
+}
+</script>
+
+<script id="ps" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+out vec4 o;
+uniform sampler2D uT; uniform vec2 uOut;
+float lum(vec3 c){return dot(c,vec3(.299,.587,.114));}
+vec3 T(vec2 p){return textureLod(uT,p,0.).rgb;}
+void main(){
+  vec2 u=gl_FragCoord.xy/uOut,e=1./uOut;
+  vec3 m=T(u);
+  float a=lum(T(u+vec2(-.5,-.5)*e)),b=lum(T(u+vec2(.5,-.5)*e)),
+        c=lum(T(u+vec2(-.5,.5)*e)),d=lum(T(u+vec2(.5,.5)*e)),l=lum(m);
+  float mn=min(l,min(min(a,b),min(c,d))),mx=max(l,max(max(a,b),max(c,d)));
+  vec3 col=m;
+  if(mx-mn>max(.03,mx*.08)){
+    vec2 r=vec2(-((a+b)-(c+d)),(a+c)-(b+d));
+    float k=max((a+b+c+d)*.03,.008);
+    r=clamp(r/(min(abs(r.x),abs(r.y))+k),-6.,6.)*e;
+    vec3 A=.5*(T(u-r/6.)+T(u+r/6.));
+    vec3 B=A*.5+.25*(T(u-r*.5)+T(u+r*.5));
+    float q=lum(B); col=(q<mn||q>mx)?A:B;
+  }
+  vec3 bl=vec3(0);
+  for(int i=0;i<12;i++){
+    float an=float(i)*2.39996,ra=sqrt(float(i)+.5);
+    vec2 f=vec2(cos(an),sin(an))*e;
+    bl+=max(textureLod(uT,u+f*ra*4.,2.).rgb-.78,0.)*.9;
+    bl+=max(textureLod(uT,u+f*ra*13.,4.).rgb-.70,0.)*.75;
+  }
+  bl/=12.;
+  col+=bl*vec3(1.,.94,.86)*.7*(1.-col*.6);
+  col=mix(col,col*col*(3.-2.*col),.2);
+  vec2 v=u-.5; col*=1.-.62*dot(v,v);
+  float g=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453);
+  col+=(g-.5)*.012;
+  o=vec4(col,1.);
+}
+</script>
+
+<script>
+(function(){
+'use strict';
+const cv=document.getElementById('c');
+const gl=cv.getContext('webgl2',{antialias:false,alpha:false,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+if(!gl){ console.error('需要 WebGL2'); window.renderAt=function(){}; return; }
+
+function program(fsId){
+  const p=gl.createProgram();
+  [['vs',gl.VERTEX_SHADER],[fsId,gl.FRAGMENT_SHADER]].forEach(([id,type])=>{
+    const s=gl.createShader(type);
+    gl.shaderSource(s,document.getElementById(id).textContent.trim());
+    gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) console.error(id,gl.getShaderInfoLog(s));
+    gl.attachShader(p,s);
+  });
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p));
+  const cache={};
+  return {p,u:n=>n in cache?cache[n]:(cache[n]=gl.getUniformLocation(p,n))};
+}
+const scene=program('fs'),post=program('ps');
+gl.bindVertexArray(gl.createVertexArray());
+
+// 有硬體 GPU 時用 1.5 倍解析度繪製再縮小；軟體繪圖維持 1 倍
+const info=gl.getExtension('WEBGL_debug_renderer_info');
+const name=info?String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)):'';
+const S=/swiftshader|llvmpipe|software|basic render/i.test(name)?1:1.5;
+const W=Math.round(960*S),H=Math.round(540*S);
+const tex=gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D,tex);
+gl.texStorage2D(gl.TEXTURE_2D,6,gl.RGBA8,W,H);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+const fb=gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+
+// ---------- 數學（矩陣為 column-major） ----------
+const {sin,cos,PI,exp,min,max,sqrt,atan2,floor}=Math,TAU=PI*2;
+const rx=a=>[1,0,0, 0,cos(a),sin(a), 0,-sin(a),cos(a)];
+const ry=a=>[cos(a),0,-sin(a), 0,1,0, sin(a),0,cos(a)];
+const rz=a=>[cos(a),sin(a),0, -sin(a),cos(a),0, 0,0,1];
+function mul(a,b){
+  const m=new Array(9);
+  for(let c=0;c<3;c++)for(let r=0;r<3;r++)
+    m[c*3+r]=a[r]*b[c*3]+a[3+r]*b[c*3+1]+a[6+r]*b[c*3+2];
+  return m;
+}
+const app=(m,v)=>[0,1,2].map(r=>m[r]*v[0]+m[3+r]*v[1]+m[6+r]*v[2]);
+const mix=(a,b,x)=>a+(b-a)*x;
+const ease=x=>{x=min(1,max(0,x));return x*x*x*(x*(x*6-15)+10);};
+const ss=(a,b,x)=>{x=min(1,max(0,(x-a)/(b-a)));return x*x*(3-2*x);};
+function qmul(a,b){
+  return [a[0]*b[0]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3],
+          a[0]*b[1]+a[1]*b[0]+a[2]*b[3]-a[3]*b[2],
+          a[0]*b[2]-a[1]*b[3]+a[2]*b[0]+a[3]*b[1],
+          a[0]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[0]];
+}
+function qmat(q){
+  const [w,x,y,z]=q;
+  return [1-2*(y*y+z*z),2*(x*y+w*z),2*(x*z-w*y),
+          2*(x*y-w*z),1-2*(x*x+z*z),2*(y*z+w*x),
+          2*(x*z+w*y),2*(y*z-w*x),1-2*(x*x+y*y)];
+}
+
+// ---------- 叉子：歐拉方程 + 四元數，RK4 ----------
+// 初始擾動越小，平穩旋轉與突然翻面的對比越清楚
+const I=[.12,1,1.08],EPS=.2,N=1800;
+function deriv(s){
+  const [a,b,c,w,x,y,z]=s;
+  return [(I[1]-I[2])/I[0]*b*c,(I[2]-I[0])/I[1]*c*a,(I[0]-I[1])/I[2]*a*b,
+    .5*(-x*a-y*b-z*c),.5*(w*a+y*c-z*b),.5*(w*b+z*a-x*c),.5*(w*c+x*b-y*a)];
+}
+function rk4(s,h){
+  const add=(k,f)=>s.map((v,i)=>v+k[i]*f);
+  const a=deriv(s),b=deriv(add(a,h/2)),c=deriv(add(b,h/2)),d=deriv(add(c,h));
+  return s.map((v,i)=>v+h/6*(a[i]+2*b[i]+2*c[i]+d[i]));
+}
+const start=[EPS,1,0,1,0,0,0];
+let period=18;
+(function(){
+  let s=start,h=.004,n=0;
+  for(let i=1;i<20000;i++){
+    const q=rk4(s,h);
+    if(i>1&&s[2]*q[2]<0&&++n===2){ period=(i-1)*h+h*s[2]/(s[2]-q[2]); break; }
+    s=q;
+  }
+})();
+const table=[];
+(function(){
+  let s=start;
+  for(let i=0;i<=N;i++){
+    const l=sqrt(s[3]*s[3]+s[4]*s[4]+s[5]*s[5]+s[6]*s[6]);
+    table.push([s[3]/l,s[4]/l,s[5]/l,s[6]/l]);
+    s=rk4(s,period/N);
+  }
+})();
+// 一個週期後只差一段繞角動量軸的轉角，均勻攤平讓循環接得上
+const Ln=(()=>{const a=I[0]*EPS,b=I[1],l=sqrt(a*a+b*b);return [a/l,b/l,0];})();
+let resid=2*atan2(table[N][1]*Ln[0]+table[N][2]*Ln[1]+table[N][3]*Ln[2],table[N][0]);
+resid-=TAU*Math.round(resid/TAU);
+const forkBase=mul(rz(.3),rx(.8));
+function forkMat(u){
+  const x=u*N,i=min(N-1,floor(x)),f=x-i,a=table[i],b=table[i+1];
+  let q=a.map((v,k)=>v+(b[k]-v)*f);
+  const l=sqrt(q.reduce((s,v)=>s+v*v,0)); q=q.map(v=>v/l);
+  const h=-resid*u/2,c=[cos(h),Ln[0]*sin(h),Ln[1]*sin(h),Ln[2]*sin(h)];
+  return mul(forkBase,qmat(qmul(c,q)));
+}
+
+// ---------- 吐司：6 秒慢慢自轉一圈 ----------
+const toastP=ph=>[-.44+.04*sin(ph+1),1.33+.04*sin(ph),.08];
+const toastR=ph=>mul(ry(.32+.26*cos(ph)),mul(rx(-.2+.16*sin(ph+2)),rz(.24-ph)));
+
+// ---------- 麵包屑：從吐司缺口離開後等速直線漂移 ----------
+let seed=9173;
+const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647;};
+const crumbs=[];
+for(let i=0;i<40;i++){
+  const f=(i+rnd()*.8)/40,born=TAU*(1-f);
+  const c=toastP(born),o=app(toastR(born),[.25+(rnd()-.5)*.14,.25+(rnd()-.5)*.14,(rnd()-.5)*.07]);
+  const out=.5+rnd()*1.1;
+  crumbs.push({
+    p:[c[0]+o[0],c[1]+o[1],c[2]+o[2]],
+    v:[o[0]*out*1.7+(rnd()-.4)*.5,o[1]*out*1.2+(rnd()-.4)*.4,.1+rnd()*.6],
+    r:.009+rnd()*rnd()*.021,f});
+}
+const crBuf=new Float32Array(160);
+
+// 受推後的阻尼晃動；cycles 為 6 秒內的整數次數
+function ring(t,t0,cycles,decay){
+  const s=((t-t0)%6+6)%6;
+  return exp(-s*decay)*sin(TAU*cycles*s/6)*(1-ss(4.8,6,s));
+}
+
+function draw(time){
+  const t=((time%6)+6)%6,ph=TAU*t/6;
+  // 果汁：緩緩漂走，被一根手指推回原位
+  const R=.42;
+  let bx;
+  if(t>=1.6&&t<3.4){
+    const u=(t-1.6)/1.8,u2=u*u,u3=u2*u,m=.18;
+    bx=(2*u3-3*u2+1)*1.22+(u3-2*u2+u)*m+(-2*u3+3*u2)*.80+(u3-u2)*m;
+  }else bx=.80+.1*(t>=3.4?t-3.4:t+2.6);
+  const J=[bx,1.04+.025*sin(ph+.6),.5];
+  const a2=-.17*ring(t,1.6,5,.55)+.18*ring(t,4.08,5,.45)+.035*sin(ph*5+.8);
+  const a3=.07*ring(t,1.6,10,.9)-.08*ring(t,4.08,10,.8);
+  const a4=.05*sin(ph*4+1);
+  let off=0;
+  if(t<1.6) off=2.2*(1-ease((t-.1)/1.5));
+  else if(t>3.5) off=2.2*ease((t-3.5)/1.9);
+  const hm=mul(rz(-.17+.03*sin(ph)),mul(ry(-.2),rx(.3+.08*sin(ph+1))));
+  const ax=app(hm,[1,0,0]);
+  const face=R*(1+.4*(a2+a3))-.03;
+  const tip=[J[0]+face+ax[0]*off,J[1]+.02+ax[1]*off,J[2]+.02+ax[2]*off];
+  // 手指離開時：液頸拉長、中段變細、斷開，指尖留下一顆液珠再攤平
+  const on=ss(1.5,1.8,t);
+  const bead=mix(-.1,.08,on)-.13*ss(4.15,4.8,t);
+  const neck=mix(-.12,.064,on)-.2*ss(4.0,4.2,t);
+  const pinch=.095*ss(3.65,4.08,t);
+  const touch=t>1.5&&t<4.8?1:0;
+  const dist=sqrt((tip[0]-J[0])**2+(tip[1]-J[1])**2+(tip[2]-J[2])**2);
+  const bound=touch&&bead>0?max(R+.3,dist+.14):R+.3;
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+  gl.viewport(0,0,W,H);
+  gl.useProgram(scene.p);
+  const u=scene.u;
+  gl.uniform2f(u('uRes'),W,H);
+  gl.uniform3f(u('uCam'),.07*sin(ph),2.15+.025*cos(ph),5.2);
+  gl.uniform4f(u('uJ'),J[0],J[1],J[2],R);
+  gl.uniform3f(u('uW'),a2,a3,a4);
+  gl.uniform4f(u('uFilm'),tip[0]-.012,tip[1],tip[2],bead);
+  gl.uniform2f(u('uNeck'),neck,pinch);
+  gl.uniform1f(u('uBound'),bound);
+  gl.uniform1f(u('uTouch'),touch);
+
+  // 牛奶：一大團，旁邊的小滴分開又融回
+  const M=[-1.24+.03*sin(ph+2),1.52+.04*cos(ph),.32];
+  const k2=.5-.5*cos(ph+2.2),md=.10+.30*k2;
+  gl.uniform4f(u('uMilk'),M[0],M[1],M[2],.195);
+  gl.uniform4f(u('uMilk2'),M[0]-.74*md,M[1]+.62*md,M[2]+.2*md,.085);
+  gl.uniform2f(u('uMilkW'),.14*sin(ph*5),.10*sin(ph*4+1));
+
+  // 咖啡：從杯口鼓出一滴，飄開後再融回
+  const k=.5-.5*cos(ph);
+  gl.uniform4f(u('uDrop'),-1.68+.16*k,.53+.56*k,.22+.05*sin(ph),.115);
+  gl.uniform1f(u('uCof'),.09*sin(ph*4)*(.45+.55*cos(ph)));
+
+  gl.uniform3fv(u('uToast'),toastP(ph));
+  gl.uniformMatrix3fv(u('uToastM'),false,toastR(ph));
+  gl.uniform3f(u('uEgg'),-.5+.025*cos(ph),.50+.05*sin(ph+2.4),.3);
+  gl.uniformMatrix3fv(u('uEggM'),false,mul(rz(-.20+.15*sin(ph+.5)),mul(rx(.50+.14*cos(ph)),ry(.3+.35*sin(ph)))));
+  gl.uniform3f(u('uFork'),.46+.03*cos(ph),1.97+.025*sin(ph+4),-.35);
+  gl.uniformMatrix3fv(u('uForkM'),false,forkMat(t/6));
+  gl.uniform3fv(u('uHand'),tip);
+  gl.uniformMatrix3fv(u('uHandM'),false,hm);
+  gl.uniform1f(u('uPulse'),.5+.5*sin(ph*2));
+  crumbs.forEach((c,i)=>{
+    const f=(t/6+c.f)%1;
+    for(let j=0;j<3;j++) crBuf[i*4+j]=c.p[j]+c.v[j]*f;
+    crBuf[i*4+3]=c.r*ss(0,.05,f)*(1-ss(.85,1,f));
+  });
+  gl.uniform4fv(u('uCr[0]'),crBuf);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  gl.viewport(0,0,960,540);
+  gl.useProgram(post.p);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.uniform1i(post.u('uT'),0);
+  gl.uniform2f(post.u('uOut'),960,540);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+
+// 外部呼叫 renderAt 後停止自動播放，避免畫面被蓋掉
+let auto=true,t0=null;
+window.renderAt=function(t){ auto=false; draw(Number(t)||0); };
+function loop(now){
+  if(!auto) return;
+  if(t0===null) t0=now;
+  draw(((now-t0)/1000)%6);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

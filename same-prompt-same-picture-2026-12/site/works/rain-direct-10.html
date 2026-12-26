@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雨窗</title>
+<style>
+html,body{margin:0;height:100%;background:#05070b}
+body{display:flex;align-items:center;justify-content:center;overflow:hidden}
+canvas{display:block;max-width:100vw;max-height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script>
+(function(){
+"use strict";
+const W=960,Hh=540,CW=6,CH=10,NC=160,NR=54,N=NC*NR,DUR=6,TAU=Math.PI*2;
+const ctx=document.getElementById("c").getContext("2d");
+function mk(w,h){const c=document.createElement("canvas");c.width=w;c.height=h;return c;}
+
+/* ---------- 工具 ---------- */
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const mix=(a,b,k)=>a+(b-a)*k;
+const smooth=(a,b,v)=>{v=clamp((v-a)/(b-a),0,1);return v*v*(3-2*v);};
+const gauss=(a,b)=>Math.exp(-(a*a+b*b));
+const mod=(a,b)=>((a%b)+b)%b;
+function hash(a,b){
+  let h=Math.imul(a+17,374761393)^Math.imul(b+91,668265263);
+  h=Math.imul(h^(h>>>13),1274126177);
+  return ((h^(h>>>16))>>>0)/4294967296;
+}
+function rng(s){return function(){
+  s=(s+0x6D2B79F5)|0;let q=Math.imul(s^(s>>>15),1|s);
+  q=(q+Math.imul(q^(q>>>7),61|q))^q;return ((q^(q>>>14))>>>0)/4294967296;};}
+function segDist(x,y,a,b,c,d){
+  const vx=c-a,vy=d-b,k=clamp(((x-a)*vx+(y-b)*vy)/(vx*vx+vy*vy),0,1);
+  return Math.hypot(x-a-vx*k,y-b-vy*k);
+}
+
+/* ---------- 字元圖集 ---------- */
+const atlas=mk(CW*128,CH);
+{const a=atlas.getContext("2d");
+ a.font='bold 10px Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",monospace';
+ a.textAlign="center";a.textBaseline="middle";a.fillStyle="#fff";
+ for(let i=33;i<127;i++){a.save();a.beginPath();a.rect(i*CW,0,CW,CH);a.clip();
+  a.fillText(String.fromCharCode(i),i*CW+CW/2,CH/2+.5);a.restore();}}
+const glyphC=mk(W,Hh),gx=glyphC.getContext("2d");
+const colC=mk(NC,NR),cx=colC.getContext("2d"),img=cx.createImageData(NC,NR);
+const RAMPS=[
+  " .`':,-~;=+*coxO0#%@",   // 夜空與霧
+  " .:;!|[#",               // 窗簾
+  " .:|H#",                 // 直木框
+  " .-~=+#",                // 橫木、桌面
+  " .-~~=+*#",              // 濕路面
+  " .:-+*o#%@"              // 陶瓷
+].map(s=>Array.from(s,c=>c.charCodeAt(0)));
+const G=s=>s.charCodeAt(0);
+
+/* ---------- 版面 ---------- */
+const GX0=54,GX1=798,GY0=20,GY1=400,MX0=520,MX1=538,BY0=80,BY1=90;
+const VX=390,VY=266,CANX=663,CANY=430;
+const px=i=>(i%NC+.5)*CW, py=i=>((i/NC|0)+.5)*CH;
+const F=()=>new Float32Array(N);
+const isGlass=new Uint8Array(N),mat=new Uint8Array(N),og=new Uint8Array(N);
+const clr=[F(),F(),F()],fogC=[F(),F(),F()],fog0=F(),lampRef=F();
+const alb=[F(),F(),F()],lam=F(),glow=F(),carK=F(),ig=new Uint8Array(N),jit=F();
+
+/* ---------- 窗外的街 ---------- */
+const BLD=[[40,128,150],[128,196,192],[300,344,214],[440,486,206],[486,560,168],[560,640,128],[640,716,176],[716,810,140]];
+const LIT=[[81,185],[111,215],[159,225],[507,205],[585,165],[615,205],[597,235],[675,215],[747,185],[771,225]];
+function street(i,x,y){
+  let r,g,b;
+  if(y<270){
+    const k=Math.pow(y/270,1.5);
+    r=mix(15,48,k);g=mix(27,76,k);b=mix(52,102,k);
+    const v=gauss((x-VX)/95,(y-262)/52);r+=44*v;g+=42*v;b+=34*v;
+    for(const q of BLD)if(x>q[0]&&x<q[1]&&y>q[2]){
+      const e=(y-q[2])/140;r=11+9*e;g=18+14*e;b=32+18*e;
+      if(y<q[2]+10){r+=10;g+=16;b+=22;}
+    }
+    for(const q of LIT)if(Math.abs(x-q[0])<7&&Math.abs(y-q[1])<6){r=190;g=122;b=56;og[i]=G("#");}
+  }else{
+    const k=(y-270)/130;
+    r=mix(42,17,k);g=mix(62,29,k);b=mix(80,45,k);
+    const e=VX-90*k;
+    if(x<e){r=r*.7+8;g=g*.65+6;b=b*.62+6;}
+    if(Math.abs(x-e)<4){r=76;g=92;b=106;og[i]=G("/");}
+    mat[i]=4;
+  }
+  const d2=(x-261)*(x-261)+(y-157)*(y-157);
+  const halo=1/(1+d2/700);
+  r+=205*halo;g+=138*halo;b+=62*halo;
+  if(y>158&&y<340){
+    const hw=10+(y-158)*.5,c=smooth(hw,hw*.45,Math.abs(x-261-(y-158)*.08))*(1-(y-158)/330);
+    r+=74*c;g+=49*c;b+=22*c;
+  }
+  const p=gauss((x-283)/88,(y-338)/19);
+  r+=190*p;g+=126*p;b+=56*p;
+  if(y>342)lampRef[i]=Math.exp(-Math.pow((x-263)/15,2))*(1-smooth(345,412,y));
+  if(Math.abs(x-237)<3.1&&y>145&&y<338){r=118;g=96;b=74;og[i]=G("|");}
+  if(y>140&&y<150&&x>233&&x<268){r=128;g=102;b=76;og[i]=G("=");}
+  if(y>150&&y<160&&Math.abs(x-261)<10){r=255;g=232;b=178;og[i]=G("@");}
+  // 燈下的空長椅
+  if(x>302&&x<368){
+    if(y>310&&y<320){r=205;g=150;b=88;og[i]=G("=");}
+    else if(y>320&&y<330){r=235;g=172;b=100;og[i]=G("#");}
+    else if(y>330&&y<340&&(x<312||x>358)){r=150;g=106;b=62;og[i]=G("|");}
+  }
+  clr[0][i]=r;clr[1][i]=g;clr[2][i]=b;
+}
+function blur(src){
+  let a=Float32Array.from(src);
+  for(let pass=0;pass<2;pass++){
+    const h=F(),v=F();
+    for(let r=0;r<NR;r++)for(let c=0;c<NC;c++){
+      let s=0;for(let k=-4;k<=4;k++)s+=a[r*NC+clamp(c+k,0,NC-1)];h[r*NC+c]=s/9;}
+    for(let r=0;r<NR;r++)for(let c=0;c<NC;c++){
+      let s=0;for(let k=-2;k<=2;k++)s+=h[clamp(r+k,0,NR-1)*NC+c];v[r*NC+c]=s/5;}
+    a=v;
+  }
+  return a;
+}
+function wiped(x,y){ // 手在霧玻璃上抹開的痕跡
+  const w=5*Math.sin(x*.07+y*.03)+4*Math.sin(x*.19-y*.05);
+  const d=Math.min(
+    segDist(x,y,170,172,400,150)-40,
+    segDist(x,y,150,238,440,218)-44,
+    segDist(x,y,160,308,420,296)-43)+w;
+  let m=1-smooth(-14,12,d);
+  for(const q of [[177,392],[291,378],[393,396]])
+    if(y>320&&y<q[1])m=Math.max(m,.85*smooth(7,2,Math.abs(x-q[0]-2*Math.sin(y*.06))));
+  return m;
+}
+
+/* ---------- 室內 ---------- */
+function put(i,r,g,b,l,m,ch){alb[0][i]=r;alb[1][i]=g;alb[2][i]=b;lam[i]=l;mat[i]=m;ig[i]=ch||0;isGlass[i]=0;}
+for(let i=0;i<N;i++){
+  const x=px(i),y=py(i);
+  jit[i]=hash(i%NC,i/NC|0)-.5;
+  street(i,x,y);
+  fog0[i]=1-wiped(x,y);
+  isGlass[i]=(x>GX0&&x<GX1&&y>GY0&&y<GY1&&!(x>MX0&&x<MX1)&&!(y>BY0&&y<BY1))?1:0;
+  const d=Math.hypot(x-CANX,(y-CANY)*1.1);
+  glow[i]=1.65/(1+Math.pow(d/135,2));
+  if(!isGlass[i]){
+    if(y>420){
+      const plank=(y>450&&y<460)||(y>500&&y<510);
+      const grain=.85+.2*Math.sin(x*.021+y*.4)+.1*jit[i];
+      put(i,(plank?82:152)*grain,(plank?46:88)*grain,(plank?30:52)*grain,.95,3);
+      carK[i]=.55*(1-smooth(420,540,y));
+    }else if(y>400){
+      put(i,y<410?190:120,y<410?124:74,y<410?80:48,1,3,y<410?G("="):0);carK[i]=.5;
+    }else if((x>MX0&&x<MX1&&y>GY0)||x<=GX0||x>=GX1){
+      const edge=(x>MX1-6&&x<MX1)||(x>GX0-6&&x<GX0);
+      put(i,edge?176:112,edge?116:70,edge?78:48,.95,2,G(edge?"|":"H"));carK[i]=.22;
+    }else{
+      put(i,132,84,58,.95,3,G("="));carK[i]=.2;
+    }
+  }
+}
+for(let k=0;k<3;k++){
+  const b=blur(clr[k]),base=[27,41,54][k];
+  for(let i=0;i<N;i++)fogC[k][i]=b[i]*.88+base*(.8+.25*jit[i]);
+}
+// 杯子、碟子、蠟燭
+function ellipse(xc,yc,rx,ry,fn){
+  for(let i=0;i<N;i++){const u=(px(i)-xc)/rx,v=(py(i)-yc)/ry;if(u*u+v*v<=1)fn(i,u,v);}
+}
+function cup(xc,side,down){
+  // 接觸陰影與碟子
+  ellipse(xc,502,74,9,i=>{alb[0][i]*=.35;alb[1][i]*=.35;alb[2][i]*=.4;ig[i]=0;});
+  ellipse(xc,495,64,7,(i,u)=>put(i,205,204,196,.58+.38*u*side,5,G("=")));
+  // 把手在背向燭光的一側
+  const hx=xc-side*45,hy=down?474:460;
+  for(let i=0;i<N;i++){
+    const x=px(i),y=py(i),q=Math.hypot((x-hx)/19,(y-hy)/19);
+    if(q>.55&&q<1.02)put(i,196,198,194,.42,5,G("o"));
+  }
+  for(let i=0;i<N;i++){
+    const x=px(i),y=py(i);
+    if(y<430||y>490)continue;
+    let s=(y-430)/60;if(down)s=1-s;
+    let hw=44*(1-.42*Math.pow(s,2.4));
+    if(down&&y<440)hw=17;
+    const u=(x-xc)/hw;
+    if(Math.abs(u)>1)continue;
+    let l=.5+.52*u*side-.16*u*u,ch=0;
+    if(!down&&y<440){
+      if(Math.abs(u)<.8){put(i,132,72,34,.85,5,G("~"));continue;}
+      l+=.25;ch=G(u<0?"(":")");
+    }
+    if(down&&y<440){l+=.12;ch=G("=");}
+    put(i,216,214,204,l,5,ch);
+  }
+}
+cup(549,1,false);
+cup(777,-1,true);
+ellipse(CANX,503,52,8,i=>{alb[0][i]*=.4;alb[1][i]*=.4;alb[2][i]*=.4;ig[i]=0;});
+ellipse(CANX,495,40,7,(i,u)=>put(i,176,132,78,.75-.2*u*u,5,G("=")));
+for(let i=0;i<N;i++){
+  const x=px(i),y=py(i),u=(x-CANX)/16;
+  if(y>450&&y<490&&Math.abs(u)<1)
+    put(i,238,206,158,1.02-.5*u*u-(y-450)*.007,5,(y<460)?G("#"):(Math.abs(u)>.7?G("|"):0));
+  if(y>470&&y<490&&Math.abs(x-CANX-19)<4)put(i,220,186,138,.7,5,G("j"===0?"|":"|"));
+}
+const objMask=new Uint8Array(N);
+for(let i=0;i<N;i++)objMask[i]=mat[i]===5&&!isGlass[i]?1:0;
+
+/* ---------- 雨與水珠 ---------- */
+const R1=rng(4207);
+const rain=[];
+for(let i=0;i<190;i++){
+  const near=R1()<.4;
+  rain.push({x:R1()*900+20,p:R1(),k:near?10+(R1()*4|0):6+(R1()*3|0),len:near?5:3,a:near?.95:.55});
+}
+const beads=[];
+for(let i=0;i<620;i++){
+  const c=R1()*NC|0,r=R1()*42|0,s=R1();
+  beads.push({i:r*NC+c,s:s,p:R1()*DUR,live:R1()<.4,
+    g:G(s<.35?".":s<.55?"'":s<.7?",":s<.84?":":s<.94?"o":"O")});
+}
+const runs=[];
+for(let i=0;i<44;i++){
+  const y0=20+R1()*190;
+  runs.push({x:62+(i+R1())*(728/44),y0:y0,y1:Math.min(405,y0+150+R1()*230),
+    p:R1()*DUR,d:2+R1()*2.2,w:R1()*TAU,big:R1()<.55});
+}
+const runX=(q,y)=>q.x+4.5*Math.sin(y*.028+q.w)+2*Math.sin(y*.071+q.w*2);
+
+/* ---------- 車燈：靠近、慢下來、又開走 ---------- */
+const KEY=[[.7,0,.02],[2.2,.16,.07],[2.95,.215,.13],[4.05,1.08,1.45]];
+function carPos(t){
+  if(t<=KEY[0][0])return 0;
+  for(let j=0;j<3;j++){
+    const a=KEY[j],b=KEY[j+1];
+    if(t<=b[0]){
+      const h=b[0]-a[0],u=(t-a[0])/h,u2=u*u,u3=u2*u;
+      return (2*u3-3*u2+1)*a[1]+(u3-2*u2+u)*h*a[2]+(3*u2-2*u3)*b[1]+(u3-u2)*h*b[2];
+    }
+  }
+  return 1.08;
+}
+
+/* ---------- 每幀 ---------- */
+const R=F(),Gr=F(),B=F(),fg=F(),ov=new Uint8Array(N);
+function add(i,r,g,b,ch){R[i]+=r;Gr[i]+=g;B[i]+=b;if(ch)ov[i]=ch;}
+
+function draw(time){
+  const t=mod(+time||0,DUR),w=TAU*t/DUR;
+  const flick=1+.055*Math.sin(w*7)+.045*Math.sin(w*11+1.3)+.03*Math.sin(w*17+.5);
+  const s=carPos(t),carE=smooth(.7,1.4,t)*(1-smooth(3.72,4.2,t));
+  const hx=VX+s*540,hy=VY+s*118,sep=4+s*62,rc=5+s*25,rh=20+s*135;
+  const roomCar=carE*smooth(.12,.8,s);
+  const bp=mod(t-4.25,DUR);
+  const breath=smooth(0,.75,bp)*(1-smooth(.95,3,bp)),br=45+75*smooth(0,1.4,bp);
+
+  ov.fill(0);
+  // 霧：手痕＋呼出的一口氣＋水痕
+  for(let i=0;i<N;i++){
+    let f=fog0[i];
+    if(breath>0&&isGlass[i]){
+      const e=gauss((px(i)-335)/br,(py(i)-262)/(br*.72));
+      f=Math.max(f,Math.min(1,e*1.5)*breath*.94);
+    }
+    fg[i]=f;
+  }
+  for(const q of runs){
+    const p=mod(t-q.p,DUR);q.now=p;
+    const u=Math.min(1,p/q.d);
+    q.y=mix(q.y0,q.y1,u+.045*Math.sin(u*TAU*3));
+    q.fade=smooth(0,.25,p)*(1-smooth(q.d+.1,5.9,p));
+    for(let r=Math.max(0,q.y0/CH|0);r<=q.y/CH&&r<40;r++){
+      const y=(r+.5)*CH,c=runX(q,y)/CW|0,i=r*NC+c;
+      if(c>=0&&c<NC&&isGlass[i])fg[i]*=1-.82*q.fade;
+    }
+  }
+
+  // 底圖
+  for(let i=0;i<N;i++){
+    const x=px(i),y=py(i);
+    if(isGlass[i]){
+      const f=fg[i];
+      let r=mix(clr[0][i],fogC[0][i],f),g=mix(clr[1][i],fogC[1][i],f),b=mix(clr[2][i],fogC[2][i],f);
+      if(lampRef[i]>.01){
+        const k=lampRef[i]*(.62+.38*Math.sin(w*(5+(i%3))+y*.9+jit[i]*5))*(1-.45*f);
+        r+=175*k;g+=112*k;b+=46*k;
+      }
+      const wg=gauss((x-CANX)/125,(y-418)/105)*flick*(.3+.7*f);
+      r+=98*wg;g+=48*wg;b+=15*wg;
+      if(carE>0){
+        let a=0;
+        for(let e=-1;e<2;e+=2){
+          const dx=x-hx-e*sep,dy=y-hy,d2=dx*dx+dy*dy;
+          a+=Math.exp(-d2/(rc*rc))*mix(1.1,.6,f)+mix(.24,.42,f)/Math.pow(1+d2/(rh*rh),1.5);
+        }
+        if(y>hy){
+          const rf=Math.exp(-Math.pow((x-hx)/(sep+rc),2))*Math.exp(-(y-hy)/(34+s*110));
+          a+=rf*.55*(.7+.3*Math.sin(y*.8+w*9+jit[i]*4));
+        }
+        a*=carE;r+=235*a;g+=222*a;b+=190*a;
+      }
+      R[i]=r;Gr[i]=g;B[i]=b;
+      if(f<.45&&og[i])ov[i]=og[i];
+    }else{
+      const l=lam[i]*glow[i]*flick,c=carK[i]*roomCar*gauss((x-hx)/300,0);
+      R[i]=alb[0][i]*(.15+l+c);
+      Gr[i]=alb[1][i]*(.2+l*.8+c);
+      B[i]=alb[2][i]*(.34+l*.58+c*1.1);
+      ov[i]=ig[i];
+    }
+  }
+
+  // 遠處落下的雨
+  for(const q of rain){
+    const y=mod(q.p+q.k*t/DUR,1)*470-30,r0=Math.floor(y/CH);
+    for(let j=0;j<q.len;j++){
+      const r=r0-j;if(r<0||r>=40)continue;
+      const xx=q.x-(r*CH)*.22,c=Math.floor(xx/CW),c2=Math.floor((xx+2.2)/CW);
+      if(c<0||c>=NC)continue;
+      const i=r*NC+c;if(!isGlass[i])continue;
+      const a=q.a*(1-j/q.len*.75)*(1-.68*fg[i]);
+      add(i,44*a+R[i]*.75*a,58*a+Gr[i]*.75*a,74*a+B[i]*.75*a,a>.2?(c2!==c?47:124):0);
+    }
+  }
+  // 玻璃上的水珠
+  for(const q of beads){
+    const i=q.i;if(!isGlass[i])continue;
+    let a=.5+q.s*.6;
+    if(q.live){const p=mod(t-q.p,DUR);a*=smooth(0,.12,p)*(1-smooth(3.5,5.9,p));}
+    if(a<.06)continue;
+    add(i,(R[i]*.65+24)*a,(Gr[i]*.65+36)*a,(B[i]*.65+46)*a,a>.22?q.g:0);
+  }
+  // 滑落的水痕
+  for(const q of runs){
+    if(q.fade<=0)continue;
+    const hr=Math.floor(q.y/CH);
+    for(let r=Math.max(0,q.y0/CH|0);r<=hr&&r<40;r++){
+      const y=(r+.5)*CH,c=runX(q,y)/CW|0,i=r*NC+c;
+      if(c<0||c>=NC||!isGlass[i])continue;
+      const d=hr-r,moving=q.now<q.d;
+      let a=q.fade*(.12+.6*Math.exp(-d/5)),ch=d%5===3?58:124;
+      if(d===0&&moving){a=1.15*q.fade;ch=G(q.big?"0":"o");}
+      const k=q.big?1:.75;
+      add(i,(R[i]*.6+62)*a*k,(Gr[i]*.6+82)*a*k,(B[i]*.6+98)*a*k,a>.13?ch:0);
+    }
+  }
+  // 窗台外緣濺起的水花
+  const st=Math.floor(t*10+1e-6);
+  for(let c=9;c<133;c++){
+    const h=hash(c,st);
+    if(h>.86){const i=39*NC+c;if(isGlass[i])add(i,50+R[i]*.5,66+Gr[i]*.5,78+B[i]*.5,G(h>.95?"^":h>.9?"'":"."));}
+  }
+
+  // 窗簾
+  for(let r=0;r<42;r++)for(let c=0;c<NC;c++){
+    const i=r*NC+c;if(objMask[i])continue;
+    const x=(c+.5)*CW,y=(r+.5)*CH,sw=3*Math.sin(w+y*.012)*(y/420);
+    const eR=808+9*Math.sin(y*.011+1)+sw-y*.018,eL=40+5*Math.sin(y*.013)+sw*.7;
+    let u=-1;
+    if(x>eR)u=x-eR;else if(x<eL)u=eL-x;
+    if(u<0)continue;
+    const fold=.5+.5*Math.sin(u*.155+.5*Math.sin(y*.009)+sw*.12);
+    const sh=.22+.78*fold*fold,l=glow[i]*flick*sh;
+    const back=x>500?roomCar*.42*sh*gauss((x-hx)/210,(y-hy)/300):0;
+    R[i]=172*(.13+l)*(.45+.55*sh)+225*back;
+    Gr[i]=68*(.2+l*.85)*(.45+.55*sh)+150*back;
+    B[i]=56*(.42+l*.6)*(.45+.55*sh)+112*back;
+    ov[i]=u<6?G(x>500?"(":")"):0;
+    cur[i]=1;
+  }
+
+  // 只有一杯在冒熱氣
+  for(let r=26;r<43;r++){
+    const y=(r+.5)*CH,h=(432-y)/165;
+    if(h<0||h>1)continue;
+    for(let j=0;j<3;j++){
+      const ph=h*(7+j)-w*(3+j%2)+j*2.1;
+      const xc=549+(j-1)*13+(4+20*h)*Math.sin(ph)+6*h*Math.sin(w+j);
+      const slope=Math.cos(ph),wd=5+9*h,a0=smooth(0,.1,h)*Math.pow(1-h,1.2)*.62;
+      for(let c=82;c<102;c++){
+        const i=r*NC+c,a=a0*Math.exp(-Math.pow(((c+.5)*CW-xc)/wd,2));
+        if(a<.03)continue;
+        add(i,150*a,134*a,112*a,a>.17?(slope>.35?47:slope<-.35?92:(j&1?40:41)):0);
+      }
+    }
+  }
+  // 燭火
+  const top=408-5*(flick-1)*10,lean=2.6*Math.sin(w*4)+1.4*Math.sin(w*9+1);
+  for(let r=39;r<45;r++)for(let c=106;c<116;c++){
+    const x=(c+.5)*CW,y=(r+.5)*CH,h=(450-y)/(450-top);
+    if(h<0||h>1.05)continue;
+    const hw=2+10*Math.pow(Math.max(0,Math.sin(Math.PI*Math.pow(1-Math.min(h,1),.75))),.9);
+    const u=Math.abs(x-CANX-lean*h*h)/hw;
+    if(u<1){
+      const i=r*NC+c,k=1-u*u;
+      R[i]=255;Gr[i]=mix(150,238,k);B[i]=mix(48,176,k)*(1-.25*h);
+      ov[i]=G(h>.78?"^":u>.55?(x<CANX?"(":")"):"@");
+    }
+  }
+
+  // 輸出成彩色字元
+  const D=img.data;
+  gx.globalCompositeOperation="source-over";
+  gx.fillStyle="#000";gx.fillRect(0,0,W,Hh);
+  for(let i=0;i<N;i++){
+    const x=px(i),y=py(i);
+    const vg=1-.38*smooth(.45,1.15,Math.hypot((x-480)/560,(y-290)/350));
+    let r=R[i]*vg,g=Gr[i]*vg,b=B[i]*vg;
+    const m=Math.max(r,g,b,1),lum=clamp((r*.35+g*.5+b*.15)/235,0,1);
+    let ch=ov[i];
+    if(!ch){
+      const rp=RAMPS[cur[i]?1:mat[i]],n=rp.length;
+      ch=rp[clamp(Math.floor(Math.pow(lum,.62)*n+jit[i]*.9),0,n-1)];
+    }
+    const k=Math.min(255,268*Math.pow(Math.min(m,255)/255,.62))/m;
+    const j=i*4;
+    // 過曝時往白色靠，讓光源更亮
+    const hot=clamp((m-255)/300,0,.6)*255;
+    D[j]=Math.min(255,r*k+hot);D[j+1]=Math.min(255,g*k+hot);D[j+2]=Math.min(255,b*k+hot);D[j+3]=255;
+    if(ch>32)gx.drawImage(atlas,ch*CW,0,CW,CH,(i%NC)*CW,(i/NC|0)*CH,CW,CH);
+  }
+  cur.fill(0);
+  cx.putImageData(img,0,0);
+  gx.globalCompositeOperation="multiply";
+  gx.imageSmoothingEnabled=false;
+  gx.drawImage(colC,0,0,W,Hh);
+  gx.globalCompositeOperation="source-over";
+
+  ctx.globalCompositeOperation="source-over";ctx.globalAlpha=1;
+  ctx.drawImage(glyphC,0,0);
+  ctx.globalCompositeOperation="lighter";
+  ctx.imageSmoothingEnabled=true;
+  ctx.globalAlpha=.25;ctx.drawImage(colC,0,0,W,Hh);
+  ctx.globalAlpha=1;
+  halo(261,155,95,"255,176,84",.24);
+  halo(CANX,428,150,"255,150,62",.27*flick);
+  if(carE>0&&hx<GX1+60)halo(hx,hy,45+s*210,"255,240,210",.24*carE);
+  ctx.globalCompositeOperation="source-over";
+}
+const cur=new Uint8Array(N);
+function halo(x,y,r,c,a){
+  const g=ctx.createRadialGradient(x,y,0,x,y,r);
+  g.addColorStop(0,"rgba("+c+","+a+")");
+  g.addColorStop(.35,"rgba("+c+","+a*.35+")");
+  g.addColorStop(1,"rgba("+c+",0)");
+  ctx.fillStyle=g;ctx.fillRect(x-r,y-r,r*2,r*2);
+}
+
+/* ---------- 播放 ---------- */
+let auto=true,start=null;
+window.renderAt=function(t){auto=false;draw(t);};
+function loop(now){
+  if(!auto)return;
+  if(start===null)start=now;
+  draw(((now-start)/1000)%DUR);
+  requestAnimationFrame(loop);
+}
+draw(0);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

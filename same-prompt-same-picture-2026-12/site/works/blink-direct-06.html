@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>瞬間移動</title>
+<style>
+html,body{margin:0;height:100%;background:#070a16}
+body{display:flex;align-items:center;justify-content:center;overflow:hidden}
+canvas{display:block;width:960px;height:540px;image-rendering:pixelated}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script>
+(() => {
+'use strict';
+const W=320,H=180,D=150,PX=85,GY=126,TAU=Math.PI*2,S=1.25;
+const out=document.getElementById('c').getContext('2d');
+const low=document.createElement('canvas'); low.width=W; low.height=H;
+const lctx=low.getContext('2d');
+const img=lctx.createImageData(W,H);
+const buf=new Uint32Array(img.data.buffer);
+
+/* ---------- 工具 ---------- */
+const fl=Math.floor, rd=Math.round;
+const clamp=(v,a=0,b=1)=>v<a?a:v>b?b:v;
+const lerp=(a,b,k)=>a+(b-a)*k;
+const smooth=k=>k*k*(3-2*k);
+const hs=n=>{const x=Math.sin(n*127.1+311.7)*43758.5453;return x-fl(x);};
+const C=h=>(0xff000000|((h&255)<<16)|(h&0xff00)|(h>>16&255))>>>0;
+const mix=(a,b,k)=>{
+  const r=(a&255)+((b&255)-(a&255))*k;
+  const g=(a>>8&255)+((b>>8&255)-(a>>8&255))*k;
+  const l=(a>>16&255)+((b>>16&255)-(a>>16&255))*k;
+  return (0xff000000|(l<<16)|(g<<8)|r)>>>0;
+};
+const BM=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v=>(v+.5)/16);
+const bay=(x,y)=>BM[(y&3)*4+(x&3)];
+function kf(t,k){
+  if(t<=k[0][0])return k[0][1];
+  for(let i=1;i<k.length;i++) if(t<k[i][0])
+    return lerp(k[i-1][1],k[i][1],smooth((t-k[i-1][0])/(k[i][0]-k[i-1][0])));
+  return k[k.length-1][1];
+}
+function put(x,y,c){x=rd(x);y=rd(y);if(x>=0&&y>=0&&x<W&&y<H)buf[y*W+x]=c;}
+function dput(x,y,c,a){x=rd(x);y=rd(y);if(x>=0&&y>=0&&x<W&&y<H&&a>bay(x,y))buf[y*W+x]=c;}
+function box(x,y,w,h,c){for(let j=0;j<h;j++)for(let i=0;i<w;i++)put(rd(x)+i,rd(y)+j,c);}
+function puff(x,y,r,c,a){
+  for(let j=-Math.ceil(r);j<=r;j++)for(let i=-Math.ceil(r);i<=r;i++)
+    if(i*i+j*j<=r*r)dput(rd(x)+i,rd(y)+j,c,a);
+}
+function glow(cx,cy,r,c,s){
+  if(s<=0.01)return;
+  const x0=Math.max(0,fl(cx-r)),x1=Math.min(W-1,Math.ceil(cx+r));
+  const y0=Math.max(0,fl(cy-r)),y1=Math.min(H-1,Math.ceil(cy+r));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    const d=1-Math.hypot(x-cx,y-cy)/r;
+    if(d<=0)continue;
+    const l=fl(d*d*s*6+bay(x,y))/6;
+    if(l>0)buf[y*W+x]=mix(buf[y*W+x],c,Math.min(.8,l));
+  }
+}
+const WHITE=C(0xfffbe6),GOLD=C(0xffd166),CORAL=C(0xff6b4a),EMBER=C(0xb8324a);
+const MIST=C(0x5f98a0),MISTL=C(0x8fc3bb),DUST=C(0xc9c6b4),DUSTD=C(0x8b909b);
+const heat=a=>a<.25?WHITE:a<.5?GOLD:a<.78?CORAL:EMBER;
+
+/* ---------- 靜態天空 ---------- */
+const sky=new Uint32Array(W*H);
+(() => {
+  const ramp=[0x0a0f26,0x0e1833,0x142645,0x1b3856,0x274f68,0x3a6c7c,0x548b90,0x79aca4].map(C);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const v=clamp(y/138)*(ramp.length-1);
+    sky[y*W+x]=ramp[Math.min(ramp.length-1,fl(v+bay(x,y)))];
+  }
+  const mx=228,my=47;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const d=Math.hypot(x-mx,y-my);
+    if(d<28){
+      let c=C(0xe9eed6);
+      if((x-mx)*.7-(y-my)*.7<-9+bay(x,y)*6)c=C(0xc3d3c4);
+      for(const [a,b,r] of [[-9,-6,5],[7,8,6],[9,-11,3],[-6,13,3],[-16,5,2.6]])
+        if(Math.hypot(x-mx-a,y-my-b)<r)c=C(0xb2c6bc);
+      sky[y*W+x]=c;
+    }else if(d<62){
+      const l=fl(Math.pow(1-(d-28)/34,2)*.45*5+bay(x,y))/5;
+      if(l>0)sky[y*W+x]=mix(sky[y*W+x],C(0x9cc9bd),l*.8);
+    }
+  }
+  // 橫雲
+  for(const [cx,cy,w] of [[258,63,42],[196,55,25],[52,38,46],[118,70,34]])
+    for(let j=-2;j<=3;j++){
+      const ww=w*(1-Math.abs(j-.5)/3.6);
+      for(let i=-ww;i<ww;i++){
+        const x=rd(cx+i+j*5),y=cy+j;
+        if(x>=0&&x<W&&bay(x,y)<1.5-Math.abs(i)/ww*1.4)
+          sky[y*W+x]=mix(sky[y*W+x],C(j<0?0x78a7a5:0x355f75),.72);
+      }
+    }
+  // 遠山
+  for(const [b,a,c,q] of [[108,13,0x4b808a,1.3],[121,10,0x386a7a,4.1]])
+    for(let x=0;x<W;x++){
+      const top=rd(b-a*(Math.abs(Math.sin(x*.021+q))*.9+Math.abs(Math.sin(x*.057+q*2))*.5+.15*Math.sin(x*.31)));
+      for(let y=top;y<H;y++)
+        sky[y*W+x]=mix(C(c),MIST,clamp(fl((y-top)/42*5+bay(x,y))/5)*.75);
+    }
+})();
+
+/* ---------- 石柱 ---------- */
+const SHW=38,SHH=64;
+const stone=new Uint32Array((SHW*2+1)*SHH);
+(() => {
+  const r=[0x232b41,0x343d55,0x4a546c,0x697487,0x929ca3,0xc5cdc2].map(C);
+  for(let y=0;y<SHH;y++)for(let x=-SHW;x<=SHW;x++){
+    let c=0;
+    if(y<8){
+      const half=35-(hs((y>>1)*3+(x>0?50:9))*2.6|0)-(y===0||y===7?1:0);
+      if(Math.abs(x)<=half){
+        let v=2.3+x/35*.8+hs(((x+40)/12|0)+5)*.6;
+        if(y===0)v=5; else if(y===1)v=3.9; else if(y===7)v=1;
+        if((x+40)%23===0&&y>1)v=.6;
+        c=r[clamp(fl(v+bay(x+64,y)*.9),0,5)];
+        if(y<3&&hs((x+90)*1.7)>.4+y*.2)c=C(y===0?0x8ec3a0:0x4d8c82);
+      }
+    }else{
+      const row=fl((y-8)/9),yy=(y-8)%9;
+      const half=28-(hs(row*7+(x>0?3:1))*3|0);
+      if(Math.abs(x)<=half){
+        const xx=x+64+(row&1)*8,col=fl(xx/16),m=xx%16;
+        let v=1.55+x/28*1.05+hs(row*13+col*5)*.9;
+        if(yy===1)v+=.7;
+        if(yy===0||m===0)v=.3;
+        if(y<11)v-=1.2;
+        if(x>=half-1)v+=1.2;
+        if(hs(x*3.1+y*17.7)>.96)v-=1;
+        c=r[clamp(fl(v+bay(x+64,y)*.8),0,5)];
+      }
+    }
+    stone[y*(SHW*2+1)+x+SHW]=c;
+  }
+})();
+const chunkOf=(x,y)=>{
+  if(y>=26)return -1;
+  const row=y<8?0:1+fl((y-8)/9);
+  return row*6+clamp(fl((x+38+Math.abs((y%8)-4))/14),0,5);
+};
+const cracks=[];
+for(let b=0;b<8;b++){
+  let x=b<4?10:-14,y=0;
+  const a=[],dir=(b%4-1.5)*.55;
+  for(let n=0;n<48;n++){
+    a.push([rd(x),rd(y)]);
+    if(hs(b*91+n*3)<.62)y+=1;
+    x+=dir+(hs(b*37+n*7)-.5)*2;
+  }
+  cracks.push(a);
+}
+function drawPillar(k,t,ox,oy){
+  const X=rd(PX+D*k+ox),Y=rd(GY+oy);
+  if(X<-70||X>W+70)return;
+  const sw=SHW*2+1,broken=k===0&&t>3.55;
+  for(let y=0;y<SHH;y++)for(let x=-SHW;x<=SHW;x++){
+    const c=stone[y*sw+x+SHW];
+    if(c&&!(broken&&y<26))put(X+x,Y+y,c);
+  }
+  if(k===0){
+    const cp=kf(t,[[.95,0],[2.3,.48],[2.85,.55],[3.5,1]]);
+    for(let b=0;b<8;b++){
+      const n=fl(cp*48);
+      for(let i=0;i<n;i++){
+        const [x,y]=cracks[b][i];
+        if(y>=SHH||Math.abs(x)>33||(broken&&y<26)||(y>7&&Math.abs(x)>25))continue;
+        const hot=!broken&&hs(b*5+i*.37+fl(t*14))<.35+cp*.6;
+        put(X+x,Y+y,hot?(i>n-6?GOLD:CORAL):C(0x171b2d));
+      }
+    }
+  }
+  if(broken){
+    for(let y=25;y>=0;y--)for(let x=-SHW;x<=SHW;x++){
+      const c=stone[y*sw+x+SHW]; if(!c)continue;
+      const id=chunkOf(x,y),row=fl(id/6),col=id%6;
+      const a=Math.max(0,t-3.6-row*.16-hs(id*9+2)*.42);
+      put(X+x+rd((col-2.5)*8*a),Y+y+rd(150*a*a),c);
+    }
+  }
+}
+
+/* ---------- 人物 ---------- */
+const SW=124,SH=92,OX=64,OY=76;
+const spr=new Uint8Array(SW*SH),tmp=new Uint8Array(SW*SH);
+const PAL=[0,0xdcd6c2,0xaaa8a8,0x747a8d,0x151426,0xee5a45,0xa93449,0x353a56,0x242236,0xf08a55,0x11152a,0xfff8df,0x4a5272].map(C);
+const sset=(x,y,c)=>{if(x>=0&&y>=0&&x<SW&&y<SH)spr[y*SW+x]=c;};
+function disc(x,y,r,c){
+  x=x*S+OX;y=y*S+OY;r*=S;
+  for(let j=fl(y-r);j<=y+r;j++)for(let i=fl(x-r);i<=x+r;i++)
+    if((i+.5-x)**2+(j+.5-y)**2<=r*r)sset(i,j,c);
+}
+function limb(a,b,r0,r1,c){
+  const n=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])*2)+1;
+  for(let i=0;i<=n;i++)disc(lerp(a[0],b[0],i/n),lerp(a[1],b[1],i/n),lerp(r0,r1,i/n),c);
+}
+function poly(p,c){
+  const q=p.map(v=>[v[0]*S+OX,v[1]*S+OY]);
+  for(let y=0;y<SH;y++)for(let x=0;x<SW;x++){
+    let ins=false;
+    for(let i=0,j=q.length-1;i<q.length;j=i++){
+      const a=q[i],b=q[j],yy=y+.5;
+      if((a[1]>yy)!==(b[1]>yy)&&x+.5<(b[0]-a[0])*(yy-a[1])/(b[1]-a[1])+a[0])ins=!ins;
+    }
+    if(ins)sset(x,y,c);
+  }
+}
+function joint(a,b,l,leg){
+  const dx=b[0]-a[0],dy=b[1]-a[1],d=Math.hypot(dx,dy)||1;
+  const h=Math.sqrt(Math.max(0,l*l-d*d/4));
+  let nx=-dy/d,ny=dx/d;
+  if(leg?nx<0:ny<0){nx=-nx;ny=-ny;}
+  return [(a[0]+b[0])/2+nx*h,(a[1]+b[1])/2+ny*h];
+}
+// 髖, 頸, 頭, 前手, 後手, 前腳, 後腳
+const PO={
+  stand:[0,-14, 1,-25, 2,-30, 6,-14, -3,-14, 4,0, -4,0],
+  brace:[-3,-12, 2,-22, 5,-26, 16,-22, 14,-17, 8,0, -10,0],
+  strain:[-7,-9, -3,-18, 0,-22, 15,-22, 13,-15, 9,0, -13,0],
+  heave:[1,-12, 8,-20, 12,-23, 22,-22, 20,-17, 9,0, -13,0],
+  recoil:[-8,-11, -8,-21, -8,-26, 5,-27, -17,-21, 5,0, -14,0],
+  land:[-1,-11, 7,-17, 11,-18, 18,-10, 0,-24, 9,0, -11,0],
+  kneel:[-4,-8, 4,-15, 8,-17, 12,-1, 5,-8, 6,0, -12,0],
+  low:[-4,-7, 5,-12, 9,-13, 13,-1, 6,-7, 6,0, -12,0],
+  half:[-4,-13, 4,-21, 8,-24, 7,-9, 5,-9, 5,0, -5,0]
+};
+const PK=[[0,'stand'],[.3,'stand'],[.75,'brace'],[1.4,'strain'],[1.88,'strain'],[2.08,'heave'],[2.32,'heave'],
+ [2.42,'recoil'],[2.52,'recoil'],[2.78,'strain'],[2.92,'strain'],[3.12,'heave'],[3.54,'heave'],[3.64,'land'],[3.78,'low'],
+ [4,'kneel'],[4.7,'kneel'],[5.05,'half'],[5.3,'half'],[5.8,'stand'],[6,'stand']];
+const strainOf=t=>kf(t,[[.6,0],[1.5,.7],[2.3,1],[2.42,.3],[2.8,.8],[3.4,1.3],[3.62,0]]);
+function pose(t){
+  let i=1;while(i<PK.length-1&&t>=PK[i][0])i++;
+  const a=PK[i-1],b=PK[i],k=smooth(clamp((t-a[0])/(b[0]-a[0])));
+  const p=PO[a[1]].map((v,n)=>lerp(v,PO[b[1]][n],k));
+  const st=strainOf(t),f=fl(t*24);
+  for(let n=0;n<10;n++)p[n]+=(hs(f*3.3+n*17)-.5)*1.5*st;
+  const br=kf(t,[[0,.4],[.6,.3],[3.7,.3],[4,1.7],[5.2,1.3],[5.9,.4]])*Math.sin(TAU*t*1.5);
+  p[3]+=br;p[5]+=br*1.2;p[2]+=br*.3;
+  return p;
+}
+function drawSprite(t,p){
+  spr.fill(0);
+  const hip=[p[0],p[1]],nk=[p[2],p[3]],hd=[p[4],p[5]],h1=[p[6],p[7]],h2=[p[8],p[9]],f1=[p[10],p[11]],f2=[p[12],p[13]];
+  const wind=kf(t,[[0,.25],[.7,.3],[1.8,1],[2.32,1.1],[2.45,.5],[3.4,1.3],[3.65,1],[4.3,.1],[5.2,.15],[6,.25]]);
+  // 圍巾尾
+  let sx=nk[0]-3,sy=nk[1];
+  for(let i=0;i<19;i++){
+    const w=Math.sin(TAU*t*(2)-i*.55),fast=Math.sin(TAU*t*5-i*.8);
+    sx-=lerp(.75,1.35,clamp(wind));
+    sy+=lerp(.85,-.08,clamp(wind))+(w*.45+fast*.4*wind)*(.3+i/19);
+    disc(sx,Math.min(sy,-1),lerp(1.9,1.1,i/19),i%7<5?5:6);
+  }
+  const arm=(h,back)=>{
+    const s=[nk[0]+(back?1:-1),nk[1]+2.5],e=joint(s,h,7.5,false);
+    limb(s,e,2.5,2.1,3);limb(e,h,2.1,1.7,3);
+    if(!back){
+      const u=v=>[v[0]+.2,v[1]-.6];
+      limb(u(s),u(e),2,1.6,1);limb(u(e),u(h),1.6,1.2,1);
+    }
+    disc(h[0],h[1],2,back?6:9);
+  };
+  const leg=(f,o,c,b)=>{
+    const a=[hip[0]+o,hip[1]],g=[f[0],f[1]-2.4],kn=joint(a,g,8,true);
+    kn[1]=Math.min(kn[1],-2);
+    limb(a,kn,2.8,2.2,c);limb(kn,g,2.2,1.7,c);
+    limb([f[0]-.4,f[1]-1.6],[f[0]+3,f[1]-1.3],1.6,1.3,b);
+  };
+  arm(h2,true);leg(f2,-1,7,8);leg(f1,1,12,8);
+  limb(hip,nk,3.7,3.8,2);
+  const flap=Math.sin(TAU*t*3)*wind*1.5;
+  poly([[nk[0]+3.5,nk[1]],[nk[0]-4,nk[1]],[hip[0]-7-wind*5,Math.min(-1,hip[1]+5-wind*2+flap)],
+    [hip[0]-3-wind*3,Math.min(-1,hip[1]+6+flap*.4)],[hip[0]+1,Math.min(-1,hip[1]+5)],[hip[0]+4.5,Math.min(-1,hip[1]+3)]],1);
+  limb([nk[0]-1,nk[1]+4],[hip[0]-3-wind*3,Math.min(-2,hip[1]+3)],.6,.6,2);
+  // 兜帽：裡面只有陰影
+  poly([[hd[0]-1,hd[1]-5.5],[hd[0]-9,hd[1]-2.5],[hd[0]-4,hd[1]+4]],1);
+  disc(hd[0],hd[1],5.6,1);
+  disc(hd[0]+2.5,hd[1]+.7,3.6,4);
+  limb([nk[0]-3,nk[1]+.2],[nk[0]+3.2,nk[1]+.8],2,1.8,5);
+  arm(h1,false);
+  // 陰影、月光邊、外框
+  tmp.set(spr);
+  for(let y=1;y<SH-1;y++)for(let x=1;x<SW-1;x++){
+    const i=y*SW+x,c=tmp[i];
+    if(c===1){
+      if(!tmp[i-SW]||!tmp[i+1])spr[i]=11;
+      else if(tmp[i+SW]!==1||tmp[i-1]!==1)spr[i]=2;
+    }else if(!c&&(tmp[i-1]||tmp[i+1]||tmp[i-SW]||tmp[i+SW]))spr[i]=10;
+  }
+}
+const frontK=[[1.9,0],[2.12,.28],[2.33,.35],[2.41,0],[2.9,0],[3.14,.26],[3.38,.42],[3.48,1]];
+const tailK=[[3.42,0],[3.54,.12],[3.62,1]];
+const YC=-27;
+function drawChar(t,ox,oy){
+  const p=pose(t);drawSprite(t,p);
+  const bx=PX+ox,by=GY+oy,fr=fl(t*24);
+  for(let sy=0;sy<SH;sy++){
+    const y=sy-OY,tt=t-(1-clamp(-y/40))*.05;
+    let f=kf(tt,frontK),b=kf(tt,tailK);
+    if(f>.05&&f<.9)f+=(hs(fr+sy*.13)-.5)*.045;
+    const g=x=>x+D*lerp(b,f,Math.pow(clamp((x+26)/56),2.1));
+    for(let sx=0;sx<SW;sx++){
+      const c=spr[sy*SW+sx];if(!c)continue;
+      const x=sx-OX,a=rd(g(x)),e=Math.max(a+1,rd(g(x+1))),L=e-a;
+      for(let q=a;q<e;q++){
+        const s=clamp((q-x)/D),yy=y+(YC-y)*.68*Math.pow(Math.sin(Math.PI*s),.7);
+        let col=PAL[c];
+        if(L>2){
+          if(L>5&&hs(sy*3.7+fr+fl(q/9)*11)<.13)continue;
+          if(bay(q&3,sy)<Math.min(.8,L/9)){
+            const v=Math.abs(y-YC)/27+hs(sy*5+fr)*.25;
+            col=v<.3?WHITE:v<.62?GOLD:CORAL;
+          }
+        }
+        put(bx+q,by+yy,col);
+      }
+    }
+  }
+  return p;
+}
+
+/* ---------- 特效 ---------- */
+function slit(x,y,h,w,t){
+  if(h<1)return;
+  const f=fl(t*20);
+  for(let j=-fl(h);j<=h;j++){
+    const n=1-Math.pow(Math.abs(j)/h,1.6);
+    const ww=w*n*(.75+hs(j*3+f*7)*.5),o=(hs(fl(j/3)+f*13)-.5)*2;
+    for(let i=-Math.ceil(ww+1);i<=ww+1;i++){
+      const a=Math.abs(i);
+      put(x+o+i,y+j,a<=ww*.5?WHITE:a<=ww?GOLD:CORAL);
+    }
+  }
+}
+function bolt(x0,y0,x1,y1,seed){
+  let px=x0,py=y0;
+  for(let i=1;i<=6;i++){
+    const nx=lerp(x0,x1,i/6)+(i<6?(hs(seed+i)-.5)*13:0),ny=lerp(y0,y1,i/6)+(i<6?(hs(seed+i*7)-.5)*9:0);
+    const n=Math.ceil(Math.max(Math.abs(nx-px),Math.abs(ny-py)))||1;
+    for(let q=0;q<=n;q++)put(lerp(px,nx,q/n),lerp(py,ny,q/n),i<4?WHITE:GOLD);
+    px=nx;py=ny;
+  }
+}
+function farPillars(shift,period,list,col,lite){
+  for(let k=-1;k<=W/period+2;k++)for(const [o,w,top] of list){
+    const X=rd(k*period+o-shift);
+    if(X>W||X+w<0)continue;
+    for(let y=top;y<H;y++)for(let x=-2;x<w+2;x++){
+      if((x<0||x>=w)&&y>top+3)continue;
+      const px=X+x;if(px<0||px>=W)continue;
+      let c=(x>=w-2||y===top)?lite:col;
+      if(y>top+3&&(y-top)%11===0)c=mix(col,C(0x10203a),.25);
+      buf[y*W+px]=mix(c,MIST,clamp(fl((y-top)/65*5+bay(px,y))/5)*.85);
+    }
+  }
+}
+function mist(t,y0,span,max,c,q){
+  for(let y=y0;y<H;y++)for(let x=0;x<W;x++){
+    const n=.16*Math.sin(TAU*(x*2/W+t/6)+q)+.11*Math.sin(TAU*(x*5/W-t/3)+y*.09+q*2);
+    const l=fl(clamp((y-y0)/span+n)*max*5+bay(x,y))/5;
+    if(l>0)buf[y*W+x]=mix(buf[y*W+x],c,Math.min(.92,l));
+  }
+}
+
+/* ---------- 每一格 ---------- */
+function paint(time){
+  const t=((time%6)+6)%6;
+  const pan=kf(t,[[4.35,0],[5.75,1]]),cam=rd(D*pan),fr=fl(t*24);
+  const amp=kf(t,[[1,0],[2.3,1.2],[2.36,2.8],[2.6,.5],[3.4,1.8],[3.6,2.2],[3.65,5],[4.05,0]]);
+  const shx=rd((hs(fr*7.7)-.5)*2*amp),shy=rd((hs(fr*3.1+9)-.5)*1.5*amp);
+  const ox=shx-cam,oy=shy;
+
+  buf.set(sky);
+  for(let i=0;i<54;i++){
+    const x=fl(hs(i*3+1)*W),y=fl(hs(i*7+2)*76);
+    if(Math.hypot(x-228,y-47)<34)continue;
+    const tw=Math.sin(TAU*(t*(1+i%3)/6+hs(i)));
+    if(tw>-.65)put(x,y,C(tw>.6?0xe5f0dc:0x6d9aa5));
+    if(i%13===0&&tw>.3){put(x-1,y,C(0x6d9aa5));put(x+1,y,C(0x6d9aa5));put(x,y-1,C(0x6d9aa5));put(x,y+1,C(0x6d9aa5));}
+  }
+  farPillars(40*pan,40,[[13,8,99]],C(0x3b7080),C(0x6b9c9e));
+  mist(t,112,85,.8,MIST,1);
+  farPillars(80*pan,80,[[4,14,111],[47,11,91]],C(0x284e66),C(0x5b8b94));
+  mist(t,124,65,1,MIST,3);
+
+  // 石柱：落地時被壓得一沉
+  const dip=t>3.64?5*Math.exp(-(t-3.64)*5)*Math.cos((t-3.64)*13)*clamp((6-t)*2):0;
+  for(let k=-1;k<4;k++)drawPillar(k,t,ox,oy+(k===1?dip:0));
+
+  const charge=kf(t,[[.75,0],[1.8,.75],[2.3,1],[2.4,.12],[2.8,.65],[3.4,1.35],[3.56,1.1],[3.68,0]]);
+  const slX=PX+27+ox,slY=GY+YC+oy,pulse=.88+.12*Math.sin(TAU*t*8);
+  const open2=kf(t,[[2.95,0],[3.36,.6],[3.5,1.2],[3.6,1.1],[3.74,0]]);
+  glow(slX,slY,34+42*charge,CORAL,charge*.72*pulse);
+  glow(slX,slY,18+20*charge,GOLD,charge*.6*pulse);
+  glow(PX+D+ox,slY,24+36*open2,CORAL,open2*.65);
+  const hit=t>3.6?Math.exp(-(t-3.6)*7):0;
+  if(hit>.02){glow(PX+D+ox,GY-18+oy,98,CORAL,hit*1.1);glow(PX+D+ox,GY-18+oy,58,WHITE,hit*1.2);}
+
+  // 碎石：被扯離地面
+  for(let k=-1;k<4;k++)for(let i=0;i<11;i++){
+    let x=-31+i*6+hs(i*5)*3,y=-1,z=1+(i%3===0?1:0);
+    if(k===0){
+      const e=kf(t,[[.95+hs(i)*.4,0],[2.3,.7],[2.48,.08],[2.75,.2],[3.5,1.15]]);
+      y-=e*(9+hs(i*11)*33);x+=e*(hs(fr+i*9)-.5)*2.4;
+      if(t>3.6)y+=170*(t-3.6)**2;
+    }else if(k===1&&t>3.64){
+      const a=t-3.64,v=25+hs(i*4)*35;
+      y=Math.min(-1,-1-v*a+120*a*a);
+    }
+    const X=PX+D*k+x+ox,Y=GY+y+oy+(k===1?dip:0);
+    if(X>-4&&X<W+4){box(X,Y-z+1,z+1,z,C(0x667386));put(X+z,Y-z+1,C(0xb9c6bd));}
+  }
+
+  // 能量被一點點拖進裂口
+  for(let i=0;i<125;i++){
+    const st=.75+i/125*2.7,u=(t-st)/(.45+hs(i)*.3);
+    if(u<=0||u>=1||(st>2.26&&st<2.5))continue;
+    const a=hs(i*3)*TAU,r0=34+hs(i*5)*58;
+    for(let q=0;q<4;q++){
+      const v=clamp(u-q*.025),r=r0*(1-v*v),b=a+v*1.1;
+      put(slX+Math.cos(b)*r,slY+Math.sin(b)*r*.72,q===0?WHITE:q===1?GOLD:CORAL);
+    }
+  }
+  slit(slX,slY,charge*21,.7+charge*2.7,t);
+  slit(PX+D+3+ox,slY,open2*22,open2*3,t+1);
+  if(charge>.5){
+    const f=fl(t*13);
+    for(let i=0;i<2;i++)if(hs(f*5+i*31)<charge*.55)
+      bolt(slX,slY,PX+(hs(f+i*3)-.5)*62+ox,GY+oy,f*17+i*41);
+  }
+
+  const p=drawChar(t,ox,oy+dip*(t>3.64?1:0));
+
+  // 失敗彈回的火花
+  if(t>2.34&&t<3){
+    const a=t-2.34;
+    for(let i=0;i<36;i++){
+      const life=.25+hs(i*2)*.4;if(a>life)continue;
+      const an=hs(i*9)*TAU,v=45+hs(i*4)*85,X=slX+Math.cos(an)*v*a,Y=slY+Math.sin(an)*v*a+85*a*a;
+      put(X,Y,heat(a/life));put(X-Math.cos(an)*2,Y-Math.sin(an)*2,heat(Math.min(1,a/life+.3)));
+    }
+  }
+  // 路徑殘燼
+  for(let i=0;i<72;i++){
+    const a=t-3.46-i/72*.15,l=.45+hs(i*7)*.85;
+    if(a<0||a>l)continue;
+    const X=PX+20+(D-20)*i/72+ox+Math.sin(a*8+i)*2,Y=GY+YC+(hs(i*3)-.5)*17+a*a*24+oy;
+    put(X,Y,heat(a/l));if(i%3===0&&a<l*.6)put(X+1,Y,heat(a/l+.2));
+  }
+  // 落地塵與震波
+  if(t>3.64&&t<4.75){
+    const a=t-3.64,e=1-Math.pow(1-clamp(a/.45),3);
+    if(a<.45)for(let i=0;i<130;i++){
+      const n=i/130*TAU;
+      dput(PX+D+ox+Math.cos(n)*(12+72*e),GY-2+oy+Math.sin(n)*(3+13*e),i%2?WHITE:GOLD,1-a/.45);
+    }
+    for(let i=0;i<26;i++){
+      const l=.55+hs(i)*.5;if(a>l)continue;
+      const u=a/l,v=(i%2?1:-1)*(12+hs(i*3)*36);
+      puff(PX+D+ox+v*(1-(1-u)**3),GY-2-u*(4+hs(i*5)*13)+oy,2+u*4,i%3?DUST:DUSTD,(1-u)*.85);
+    }
+  }
+  // 斷柱揚塵
+  for(let i=0;i<18;i++){
+    const a=t-3.62-hs(i)*.5,l=.8;if(a<0||a>l)continue;
+    puff(PX+(hs(i*3)-.5)*62+ox,GY+8+hs(i*7)*20+a*13+oy,2+a*6,DUSTD,(1-a/l)*.7);
+  }
+  // 汗：使勁時甩出，落地後往下滴
+  for(let i=0;i<17;i++){
+    const st=1.15+i*.137,a=t-st;if(a<0||a>.45||st>3.35)continue;
+    const q=pose(st),v=(hs(i*3)-.62)*62;
+    const X=PX+q[4]*S+v*a+ox,Y=GY+q[5]*S-5-34*a+155*a*a+oy;
+    put(X,Y,C(0xe8fff4));put(X,Y+1,C(0x91d8d7));
+  }
+  for(let i=0;i<7;i++){
+    const st=3.92+i*.2,a=t-st;if(a<0||a>.5)continue;
+    const q=pose(st),Y=q[5]*S+5+145*a*a,X=PX+D+(q[4]+3)*S+ox;
+    if(Y<-1){put(X,GY+Y+oy,C(0xe8fff4));put(X,GY+Y+1+oy,C(0x91d8d7));}
+    else if(Y<9){put(X-2,GY-1+oy,C(0x91d8d7));put(X+2,GY-1+oy,C(0x91d8d7));}
+  }
+  // 身上的熱氣、喘出的白霧
+  for(let i=0;i<19;i++){
+    const a=t-3.72-i*.075,l=.9;if(a<0||a>l)continue;
+    const u=a/l;
+    puff(PX+D+(hs(i*3)-.45)*22+Math.sin(u*5+i)*3+ox,GY-20-u*29+oy,1.4+u*2.6,MISTL,(1-u)*.65);
+  }
+  for(let i=0;i<3;i++)for(let j=0;j<5;j++){
+    const st=4.04+i*.667+j*.045,a=t-st;if(a<0||a>.55)continue;
+    const q=pose(st),u=a/.55;
+    puff(PX+D+(q[4]+6)*S+u*14+ox,GY+(q[5]+1.5)*S-u*5+(j-2)*u+oy,1+u*2.4,C(0xddebdd),(1-u)*.8);
+  }
+  mist(t,151,44,.85,MISTL,5);
+
+  // 壓暗四角
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const d=Math.hypot((x-160)/190,(y-88)/125)-.78;
+    if(d>0){const l=fl(d*1.7*5+bay(x,y))/5;if(l>0)buf[y*W+x]=mix(buf[y*W+x],C(0x0a1024),Math.min(.6,l));}
+  }
+  lctx.putImageData(img,0,0);
+  out.imageSmoothingEnabled=false;
+  out.drawImage(low,0,0,960,540);
+}
+
+/* ---------- 播放 ---------- */
+let auto=true,start=null;
+window.renderAt=t=>{auto=false;paint(+t||0);};   // 外部指定時間後，停在那一格
+function loop(now){
+  if(!auto)return;
+  if(start===null)start=now;
+  paint(((now-start)/1000)%6);
+  requestAnimationFrame(loop);
+}
+paint(0);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>瞬間移動</title>
+<style>
+html,body{margin:0;height:100%;background:#0c0d1a}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;image-rendering:pixelated}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script>
+(function(){
+"use strict";
+var W=160,H=90,SCALE=6,FPS=20,TOTAL=120,GY=72;
+var cv=document.getElementById("c"),ctx=cv.getContext("2d");
+var small=document.createElement("canvas");small.width=W;small.height=H;
+var sctx=small.getContext("2d"),img=sctx.createImageData(W,H);
+
+// 全畫面只有 12 色
+var PAL=["15162a","1f2240","2e3358",   // 0-2 背景
+         "9a94b4","514c6e","2f2b4c",   // 3-5 石地、背心
+         "0b0a14",                     // 6 輪廓
+         "91637a","d39c78","f8e3b8",   // 7-9 遠側肢體、褲子、帽與袖
+         "ee4b46","b53a4c"             // 10-11 圍巾、手套與靴子
+].map(function(h){return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)];});
+
+var BAY=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+function bay(x,y){return (BAY[(y&3)*4+(x&3)]+0.5)/16;}
+function hash(n){var s=Math.sin(n*127.1+311.7)*43758.5453;return s-Math.floor(s);}
+
+/* ---------- 靜態背景：安靜，只襯托剪影 ---------- */
+var bg=new Uint8Array(W*H);
+(function(){
+  var x,y,i,MX=80,MY=33,R=16;
+  for(y=0;y<GY;y++)for(x=0;x<W;x++)
+    bg[y*W+x]=Math.max(0,Math.min(1,Math.floor(y/GY*1.7+bay(x,y)*0.25)));
+  for(i=0;i<22;i++){
+    x=Math.floor(hash(i+3)*W);y=Math.floor(hash(i+77)*32)+2;
+    bg[y*W+x]=i%5===0?4:2;
+  }
+  // 月亮放在兩地之間的空處，不壓到人物
+  for(y=MY-R;y<=MY+R;y++)for(x=MX-R;x<=MX+R;x++){
+    var dx=x-MX,dy=y-MY;
+    if(dx*dx+dy*dy>R*R+4)continue;
+    var c=2;
+    if((dx+2)*(dx+2)+(dy-2)*(dy-2)>R*R+4)c=4;
+    [[-5,-4,3],[4,3,4],[-4,8,2]].forEach(function(q){
+      if((dx-q[0])*(dx-q[0])+(dy-q[1])*(dy-q[1])<=q[2]*q[2])c=1;
+    });
+    bg[y*W+x]=c;
+  }
+  for(x=0;x<W;x++){
+    var h1=Math.round(62+3*Math.sin(x*0.065+0.8)+2*Math.sin(x*0.15+1));
+    var h2=Math.round(68+1.6*Math.sin(x*0.09+3)+Math.sin(x*0.23));
+    for(y=h1;y<GY;y++)bg[y*W+x]=y>=h2?0:2;
+  }
+  for(y=GY;y<H;y++)for(x=0;x<W;x++){
+    var g;
+    if(y===GY)g=3;
+    else{
+      var row=y<82?0:1,cell=(x+(row?14:0))%28;
+      g=row?5:4;
+      if(y===81||cell===0)g=row?0:5;
+      if(y===82)g=0;
+    }
+    bg[y*W+x]=g;
+  }
+})();
+
+/* ---------- 姿勢：相對腳底原點，y 往上為負 ----------
+ 頭 頸 髖 | 近手 近腳 | 遠手 遠腳。膝與肘由固定骨長算出 */
+var STAND=[1,-28, 0,-22, 0,-14,  1,-12, 3,-2,   4,-13, -3,-2];
+var INH  =[1,-29, 0,-23, 0,-14,  1,-13, 3,-2,   4,-14, -3,-2];
+var DIP  =[6,-24, 3,-19, -1,-12, 6,-14, 3,-2,  10,-17, -8,-3];
+var C1   =[9,-20, 5,-16, -3,-10, 14,-15, 3,-2, 15,-20, -12,-2];
+var C2   =[9,-17, 4,-14, -4,-8,  13,-12, 3,-2, 14,-17, -12,-2];
+var PULL =[16,-21, 11,-17, 1,-11, 20,-17, 3,-2, 22,-21, -12,-2];
+var BACK =[-4,-24, -8,-19, -6,-11, 1,-21, 3,-2, 3,-16, -12,-2];
+var ARR  =[6,-27, 3,-22, 0,-14, -4,-16, 1,-2,  11,-19, -4,-2];
+var STEP =[15,-23, 10,-20, 4,-13, 3,-23, 1,-2, 20,-20, 9,-6];
+var LAND =[19,-19, 14,-16, 7,-10, 22,-11, 0,-2, 24,-16, 16,-2];
+var NEAR =[21,-18, 16,-16, 9,-11, 21,-9, 3,-4, 23,-11, 16,-2];
+var DROP =[20,-14, 15,-14, 9,-8, 16,-10, 2,-2, 17,-9, 16,-2];
+var KNEEL=[19,-15, 14,-15, 9,-8, 16,-10, 2,-2, 17,-9, 16,-2];
+var GASP =[16,-22, 12,-18, 9,-8, 16,-10, 2,-2, 17,-9, 16,-2];
+var HALF =[20,-23, 15,-19, 9,-12, 15,-10, 2,-2, 17,-9, 16,-2];
+var SAG  =[20,-21, 15,-18, 9,-12, 15,-10, 2,-2, 17,-9, 16,-2];
+
+// 第三欄：到達的節奏  o=先快後慢 i=先慢後快 l=等速
+var KA=[[0,STAND],[4,INH,"o"],[7,STAND,"o"],[10,DIP,"i"],[13,C1,"o"],[30,C1],
+        [34,PULL,"o"],[36,PULL],[37,BACK,"l"],[41,BACK],[45,C2,"o"],[63,C2]];
+var KB=[[64,ARR],[67,ARR],[71,STEP,"i"],[76,LAND,"i"],[79,NEAR,"o"],[82,DROP,"i"],[84,KNEEL,"o"],
+        [88,GASP,"o"],[94,KNEEL,"i"],[98,GASP,"o"],[104,KNEEL,"i"],
+        [110,HALF,"o"],[113,SAG,"i"],[120,SAG]];
+
+function keyed(f){
+  var K=f<64?KA:KB,i=0;
+  if(f<=K[0][0])return K[0][1].slice();
+  while(i<K.length-2&&f>=K[i+1][0])i++;
+  var a=K[i],b=K[i+1],u=Math.min(1,(f-a[0])/(b[0]-a[0]));
+  if(b[2]==="o")u=1-(1-u)*(1-u);
+  else if(b[2]==="i")u=u*u;
+  return a[1].map(function(v,k){return Math.round(v+(b[1][k]-v)*u);});
+}
+function rootX(f){
+  if(f<37)return 44;
+  if(f===37)return 41;
+  if(f<64)return 38;
+  return 98;
+}
+function pose(f){
+  var p=keyed(f),s=0,k;
+  if(f>=85&&f<105){var q=keyed(f-1);p[0]=q[0];p[1]=q[1];}   // 頭晚一格
+  if(f>=14&&f<22)s=(f>>1)&1;                                // 慢抖
+  else if((f>=22&&f<31)||(f>=43&&f<58))s=f&1;               // 快抖
+  if(s){
+    p[2]+=1;p[6]+=1;p[10]+=1;
+    if(f>=43)p[0]-=1;
+  }
+  if(f>=58&&f<61&&(f&1))p[4]+=1;                            // 最後一條腿還在掙
+  if(f>=84&&((f>>1)&1))p[6]-=1;                             // 力竭後的慢抖
+  if(f===64||f===65)[1,3,5,7,11].forEach(function(j){p[j]-=2;});
+  var r=rootX(f);
+  for(k=0;k<14;k+=2){p[k]+=r;p[k+1]+=GY;}
+  return p;
+}
+// 兩段等長骨頭的關節位置；side=1 往前彎(膝)，-1 往後彎(肘)
+function joint(ax,ay,bx,by,len,side){
+  var dx=bx-ax,dy=by-ay,d=Math.sqrt(dx*dx+dy*dy)||1;
+  var h=Math.sqrt(Math.max(0,len*len-d*d/4))*side;
+  return [(ax+bx)/2+dy/d*h,(ay+by)/2-dx/d*h];
+}
+
+/* ---------- 身體四塊 ----------
+ 0 不在  1 完整  2 離開中  3 到達中  4 第一次被扯  5 腿離開中(靴子還黏著) */
+function modes(f){
+  var m={U:1,R:1,F:1,B:1};
+  if(f>=52&&f<64){
+    m.U=f<54?2:0;
+    m.R=f<54?1:f<56?2:0;
+    m.F=f<56?1:f<58?5:0;
+    m.B=f<60?1:f<61?5:0;
+  }else if(f>=64&&f<68){
+    m.U=f<65?3:1;
+    m.R=f<65?0:f<66?3:1;
+    m.F=f<66?0:f<67?3:1;
+    m.B=f<67?0:3;
+  }else if(f>=33&&f<37)m.U=4;
+  return m;
+}
+function shift(y,mode){
+  var b=Math.floor((GY-1-y)/6)&1;     // 六格高的大塊，保住身體形狀
+  if(mode===2)return b?8:3;
+  if(mode===3)return b?-7:-2;
+  if(mode===4)return b?3:0;
+  if(mode===5)return y<GY-5?5:0;
+  return 0;
+}
+
+/* ---------- 點陣零件 ---------- */
+var fig=new Uint8Array(W*H),mask=new Uint8Array(W*H),buf=new Uint8Array(W*H);
+function part(test,bx,ramp,mode){
+  if(!mode)return;
+  var x0=Math.max(1,Math.floor(bx[0])),y0=Math.max(1,Math.floor(bx[1]));
+  var x1=Math.min(W-2,Math.ceil(bx[2])),y1=Math.min(GY-1,Math.ceil(bx[3]));
+  var x,y,i;
+  mask.fill(0);
+  for(y=y0;y<=y1;y++)for(x=x0;x<=x1;x++)if(test(x,y))mask[y*W+x]=1;
+  if(mode===1){
+    for(y=y0;y<=y1;y++)for(x=x0;x<=x1;x++){
+      i=y*W+x;if(!mask[i])continue;
+      [i-1,i+1,i-W,i+W].forEach(function(n){if(!mask[n]&&fig[n])fig[n]=7;});
+    }
+  }
+  for(y=y0;y<=y1;y++)for(x=x0;x<=x1;x++){
+    i=y*W+x;if(!mask[i])continue;
+    var c=ramp[1];
+    if(!mask[i-W]||!mask[i+1])c=ramp[0];
+    else if(!mask[i+W]||!mask[i-1])c=ramp[2];
+    var nx=x+shift(y,mode);
+    if(nx>=0&&nx<W)fig[y*W+nx]=c+1;
+  }
+}
+function capsule(ax,ay,bx,by,ra,rb,ramp,mode){
+  var dx=bx-ax,dy=by-ay,L=dx*dx+dy*dy||1,r=Math.max(ra,rb)+1;
+  part(function(x,y){
+    var u=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/L));
+    var ex=x-ax-dx*u,ey=y-ay-dy*u,q=ra+(rb-ra)*u;
+    return ex*ex+ey*ey<=q*q;
+  },[Math.min(ax,bx)-r,Math.min(ay,by)-r,Math.max(ax,bx)+r,Math.max(ay,by)+r],ramp,mode);
+}
+// 兩節肢體當成同一塊，關節處不會被輪廓切斷
+function limb(ax,ay,j,bx,by,r0,r1,r2,ramp,mode){
+  function near(x,y,px,py,qx,qy,ra,rb){
+    var dx=qx-px,dy=qy-py,L=dx*dx+dy*dy||1;
+    var u=Math.max(0,Math.min(1,((x-px)*dx+(y-py)*dy)/L));
+    var ex=x-px-dx*u,ey=y-py-dy*u,q=ra+(rb-ra)*u;
+    return ex*ex+ey*ey<=q*q;
+  }
+  part(function(x,y){
+    return near(x,y,ax,ay,j[0],j[1],r0,r1)||near(x,y,j[0],j[1],bx,by,r1,r2);
+  },[Math.min(ax,bx,j[0])-3,Math.min(ay,by,j[1])-3,Math.max(ax,bx,j[0])+3,Math.max(ay,by,j[1])+3],ramp,mode);
+}
+function leg(hx,hy,fx,fy,ramp,mode){
+  var k=joint(hx,hy,fx,fy,6.5,1);
+  limb(hx,hy,k,fx,fy,2.3,1.9,1.4,ramp,mode);
+  var kneel=k[1]>=fy-1;
+  part(function(x,y){
+    if(kneel)return x>=fx-2&&x<=fx&&y>=fy-1&&y<=fy+1;       // 跪地時腳尖抵地
+    return (y>=fy&&y<=fy+1&&x>=fx-1&&x<=fx+3)||(y===fy-1&&x>=fx-1&&x<=fx+1);
+  },[fx-3,fy-2,fx+4,fy+2],[11,11,11],mode);
+}
+function arm(sx,sy,hx,hy,ramp,hand,mode){
+  var e=joint(sx,sy,hx,hy,5.5,-1);
+  limb(sx,sy,e,hx,hy,1.6,1.5,1.2,ramp,mode);
+  part(function(x,y){return Math.abs(x-hx)<=1&&Math.abs(y-hy)<=1;},[hx-1,hy-1,hx+1,hy+1],hand,mode);
+}
+
+function scarfPoints(f,p){
+  var lo=f<64?0:64;
+  function neck(k){var q=pose(Math.max(lo,k));return [q[2],q[3]];}
+  function limit(a,b,len){
+    var dx=b[0]-a[0],dy=b[1]-a[1],d=Math.sqrt(dx*dx+dy*dy)||1;
+    if(d>len){dx*=len/d;dy*=len/d;}
+    return [Math.round(a[0]+dx),Math.round(a[1]+dy)];
+  }
+  var a=[p[2]-2,p[3]],n1=neck(f-2),n2=neck(f-4);
+  var b=limit(a,[n1[0]-7,n1[1]+2],6);
+  var c=limit(b,[n2[0]-10,n2[1]+7],6);
+  b[1]=Math.min(b[1],GY-3);c[1]=Math.min(c[1],GY-2);
+  return [a,b,c];
+}
+
+function drawFigure(f){
+  var p=pose(f),m=modes(f);
+  fig.fill(0);
+  var sx=p[2],sy=p[3]+1,far=[7,7,7];
+
+  arm(sx+1,sy,p[10],p[11],far,far,m.R);
+  leg(p[4],p[5],p[12],p[13],far,m.B);
+
+  var s=scarfPoints(f,p);
+  capsule(s[1][0],s[1][1],s[2][0],s[2][1],1.4,1.1,[10,11,11],m.U);
+  capsule(s[0][0],s[0][1],s[1][0],s[1][1],1.5,1.4,[10,10,11],m.U);
+
+  leg(p[4],p[5],p[8],p[9],[8,8,7],m.F);
+  capsule(p[2],p[3]+1,p[4],p[5]-1,3,2.5,[3,3,4],m.U);       // 背心與手腳不同色
+  capsule(p[2]-2,p[3],p[2]+1,p[3],1.5,1.5,[10,10,11],m.U);  // 領口在帽子下層
+
+  // 兜帽，開口只有陰影
+  var hx=p[0],hy=p[1],ux=hx-p[2],uy=hy-p[3],ul=Math.sqrt(ux*ux+uy*uy)||1;
+  ux/=ul;uy/=ul;
+  var fx=-uy,fy=ux;
+  part(function(x,y){
+    var dx=x-hx,dy=y-hy,a=dx*fx+dy*fy,b=dx*ux+dy*uy;
+    if(a*a/19+b*b/20<=1)return true;
+    return a<-2&&a>-6.3&&b>0.2&&b<3.4+(a+2)*0.45;
+  },[hx-8,hy-8,hx+8,hy+8],[9,9,8],m.U);
+  if(m.U){
+    for(var y=hy-5;y<=hy+5;y++)for(var x=hx-5;x<=hx+5;x++){
+      var dx=x-hx,dy=y-hy,a=dx*fx+dy*fy-1.8,b=dx*ux+dy*uy+0.6;
+      if(a*a/4.5+b*b/7<=1&&dx*dx+dy*dy<=13&&y>=0&&y<GY){
+        var nx=x+shift(y,m.U);
+        if(nx>=0&&nx<W)fig[y*W+nx]=7;
+      }
+    }
+  }
+  arm(sx-1,sy,p[6],p[7],[9,9,8],[11,11,11],m.R);
+
+  // 腳下的接觸陰影
+  [[m.F,p[8]],[m.B,p[12]]].forEach(function(v){
+    if(v[0]!==1&&v[0]!==5)return;
+    for(var q=v[1]-2;q<=v[1]+4;q++)if(q>=0&&q<W){
+      buf[GY*W+q]=4;
+      if(q>v[1]-2&&q<v[1]+4)buf[(GY+1)*W+q]=5;
+    }
+  });
+  // 外輪廓一格，再貼上人物
+  for(var yy=1;yy<GY;yy++)for(var xx=1;xx<W-1;xx++){
+    var i=yy*W+xx;
+    if(fig[i])buf[i]=fig[i]-1;
+    else if(fig[i-1]||fig[i+1]||fig[i-W]||(yy<GY-1&&fig[i+W]))buf[i]=6;
+  }
+}
+
+/* ---------- 地面刮痕：兩腳被往後拖出來，留到結束 ---------- */
+function drawScuffs(f){
+  if(f<37)return;
+  var len=f===37?3:6;
+  [50,35].forEach(function(end){
+    for(var k=0;k<len;k++){
+      var x=end-k;
+      buf[GY*W+x]=6;
+      buf[(GY+1)*W+x]=6;
+      buf[(GY+2)*W+x]=(k===0||k===len-1)?4:3;
+    }
+    buf[(GY-1)*W+end+1]=3;
+    buf[(GY-1)*W+end+2]=3;
+    buf[(GY-2)*W+end+2]=3;
+  });
+}
+var DUST=[[37,46,1,8],[37,31,1,7],[76,117,1,7],[82,106,-1,9]];
+function drawDust(f){
+  DUST.forEach(function(d,n){
+    var a=f-d[0];
+    if(a<0||a>8)return;
+    for(var i=0;i<d[3];i++){
+      var h=hash(n*31+i*7+1),g=hash(n*17+i*13+5);
+      if(a>4+h*5)continue;
+      var dir=i%3===0?-d[2]:d[2];
+      var x=Math.round(d[1]+dir*(1+a*(0.5+h*1.1)));
+      var y=Math.min(GY-1,Math.round(GY-1-a*(0.7+g*1.1)+a*a*0.2));
+      var size=(i%3===1&&a<4)?2:1;
+      for(var yy=0;yy<size;yy++)for(var xx=0;xx<size;xx++){
+        var px=x+xx,py=y-yy;
+        if(px>=0&&px<W&&py>=0&&py<GY)buf[py*W+px]=a<5?3:4;
+      }
+    }
+  });
+}
+
+/* ---------- 合成 ---------- */
+function draw(t){
+  t=Number(t)||0;
+  t=((t%6)+6)%6;
+  var f=Math.min(TOTAL-1,Math.floor(t*FPS+1e-6));
+  buf.set(bg);
+  drawFigure(f);
+  drawScuffs(f);
+  drawDust(f);
+  // 循環接點：只在結尾整組色盤變暗，第 0 秒就是完整站姿
+  var k=f===117?0.6:f===118?0.3:f===119?0.08:1;
+  var d=img.data;
+  for(var i=0;i<W*H;i++){
+    var c=PAL[buf[i]],j=i*4;
+    d[j]=Math.round(c[0]*k);d[j+1]=Math.round(c[1]*k);d[j+2]=Math.round(c[2]*k);d[j+3]=255;
+  }
+  sctx.putImageData(img,0,0);
+  ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(small,0,0,W*SCALE,H*SCALE);
+}
+
+var auto=true,start=null;
+window.renderAt=function(t){auto=false;draw(t);};   // 外部指定時間後停止自動播放
+function loop(now){
+  if(!auto)return;
+  if(start===null)start=now;
+  draw(Math.max(0,now-start)/1000);
+  requestAnimationFrame(loop);
+}
+draw(0);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

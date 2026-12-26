@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;background:#0b0a1a}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;image-rendering:pixelated;max-width:100%;max-height:100%}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script>
+(() => {
+const W = 192, H = 108, G = 88, SPAN = 96, DUR = 6;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const small = document.createElement('canvas');
+small.width = W; small.height = H;
+const sctx = small.getContext('2d');
+const img = sctx.createImageData(W, H);
+
+// 16 色固定色盤
+const PAL = [
+  '#0b0a1a','#17183c','#26285a','#3d3b7a','#61599a','#9584b8','#cfb0c8','#fbf0d8',
+  '#4a1230','#98233a','#e04a3c','#ff9655','#7cf0e4','#2f86a0','#c4937c','#fffdf4'
+].map(h => [1,3,5].map(i => parseInt(h.substr(i,2),16)));
+// 每個顏色的暗一階，用在被拉長的殘留部分
+const DARK = [0,0,1,2,3,4,5,14,8,8,9,10,13,2,8,7];
+
+const scr = new Uint8Array(W*H);
+const NONE = 255;
+const clamp = (v,a,b) => v<a?a:v>b?b:v;
+const lerp = (a,b,k) => a+(b-a)*k;
+const hash = n => { const s = Math.sin(n*127.1+311.7)*43758.5453; return s-Math.floor(s); };
+const BAY = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => (v+.5)/16);
+const bay = (x,y) => BAY[(y&3)*4+(x&3)];
+// s 越大，兩色之間的網點帶越窄
+function dith(v,x,y,s){
+  const i = Math.floor(v), f = (v-i-.5)*(s||3.5)+.5;
+  return f > bay(x,y) ? i+1 : i;
+}
+function px(x,y,c){
+  x|=0; y|=0;
+  if(x>=0 && x<W && y>=0 && y<H) scr[y*W+x]=c;
+}
+function box(x,y,s,c){
+  x=Math.round(x); y=Math.round(y);
+  for(let j=0;j<s;j++) for(let i=0;i<s;i++) if(x+i>=0&&y+j>=0) px(x+i,y+j,c);
+}
+function disc(cx,cy,r,c){
+  for(let y=Math.floor(cy-r);y<=cy+r;y++) for(let x=Math.floor(cx-r);x<=cx+r;x++)
+    if(x>=0&&y>=0&&Math.hypot(x+.5-cx,y+.5-cy)<=r) px(x,y,c);
+}
+
+/* ---------- 背景（預先畫好） ---------- */
+const sky = new Uint8Array(W*H);
+const MX = 25, MY = 21;
+for(let y=0;y<H;y++) for(let x=0;x<W;x++){
+  const d = Math.hypot(x+.5-MX,y+.5-MY);
+  let c = dith(1+2.7*Math.pow(Math.min(y,60)/60,.9),x,y,3.5);
+  if(d<16) c += 2;
+  else if(d<23) c += 1;
+  c = clamp(c,1,5);
+  if(d<11){
+    c = 7;
+    if(Math.hypot(x-29,y-25)<3 || Math.hypot(x-21,y-18)<2 || Math.hypot(x-23,y-27)<1.6) c = 6;
+    if((x-MX)*.6+(y-MY)*.8>7.6) c = 6;
+  }
+  if(y>=58) c = clamp(dith(4+(y-60)*.03,x,y,3.5),4,5);
+  sky[y*W+x] = c;
+}
+const stars = [];
+for(let i=0;i<24;i++){
+  const x = Math.floor(hash(i)*W), y = Math.floor(hash(i+50)*32);
+  if(Math.hypot(x-MX,y-MY)>25) stars.push([x,y,i]);
+}
+
+// 遠處的拱橋，每 48 格重複
+const AW = 48, aq = new Uint8Array(AW*H).fill(NONE);
+for(let y=57;y<H;y++) for(let x=0;x<AW;x++){
+  const dx = x+.5-24;
+  const open = y>=66 && Math.abs(dx)<17 && (y>=82 || Math.hypot(dx,(y-82)*1.06)<17);
+  if(open) continue;
+  let c = 3;
+  if(y===57) c = 4;
+  else if(y===61) c = 2;
+  else if(y>63 && y<78 && y%5===0 && hash((x>>2)*3+y)>.82) c = 2;
+  aq[y*AW+x] = c;
+}
+
+// 近處的斷橋石台，每 96 格重複
+const pf = new Uint8Array(SPAN*H).fill(NONE);
+const PL = 15, PR = 78;
+for(let y=G;y<H;y++){
+  const d = y-G;
+  const jl = d<4 ? 0 : 2+Math.floor(d*.35)+Math.floor(hash(Math.floor(d/3)+4)*4);
+  const jr = d<4 ? 0 : 2+Math.floor(d*.35)+Math.floor(hash(Math.floor(d/3)+19)*4);
+  for(let x=PL+jl;x<PR-jr;x++){
+    let c;
+    if(d===0) c = 6;
+    else if(d===1) c = 5;
+    else if(d===2) c = 4;
+    else if(d===3) c = 0;
+    else {
+      const row = Math.floor((d-4)/5), ry = (d-4)%5;
+      const xx = x+(row%2)*6, bx = xx%12, id = Math.floor(xx/12)*7+row*13;
+      if(ry===4 || bx===11) c = 0;
+      else if(ry===0 || bx===0) c = 3;
+      else c = hash(id)>.62 ? 1 : 2;
+      if(d>13 && bay(x,y)<(d-13)*.09 && c>1) c--;
+      if(x===PL+jl) c = 4;
+    }
+    if(d<3 && (x===30||x===53||x===66)) c = 3;
+    pf[y*SPAN+x] = c;
+  }
+}
+function pset(x,y,c){ pf[y*SPAN+x]=c; }
+[[18,3],[20,2],[73,4],[75,2],[76,3]].forEach(([x,h])=>{
+  for(let k=1;k<=h;k++) pset(x+(k>2?1:0),G-k,13);
+});
+[[23,7],[24,4],[69,9],[70,5]].forEach(([x,h])=>{
+  for(let k=0;k<h;k++) pset(x+((k>>1)%2),G+2+k,13);
+});
+
+function drawBackground(t,cam){
+  scr.set(sky);
+  const st = Math.floor(t*4+1e-6);
+  for(const [x,y,i] of stars) scr[y*W+x] = (st+i)%8===0 ? 4 : (i%3?5:7);
+  const ac = Math.round(cam/2), ph = Math.floor(t*10+1e-6)/60*Math.PI*2;
+  for(let y=57;y<H;y++) for(let x=0;x<W;x++){
+    const a = aq[y*AW+(x+ac)%AW];
+    if(a!==NONE) scr[y*W+x] = a;
+    if(y>74){
+      const wx = (x+cam)*Math.PI*2/SPAN;
+      const wave = Math.sin(wx*2+ph)*1.8+Math.sin(wx*3-ph*2)*1.3;
+      const m = (y-81+wave)/4;
+      if(m>bay(x,y)) scr[y*W+x] = clamp(dith(5.7-Math.max(0,y-86+wave)*.12,x,y,3.5),3,6);
+    }
+  }
+}
+function drawPlatform(cam){
+  for(let y=G-5;y<H;y++) for(let x=0;x<W;x++){
+    const c = pf[y*SPAN+(x+cam)%SPAN];
+    if(c!==NONE) scr[y*W+x] = c;
+  }
+}
+
+/* ---------- 人物 ---------- */
+const lay = new Uint8Array(W*H), tmp = new Uint8Array(W*H);
+const P = {head:1,torso:2,uaF:3,faF:4,uaB:5,faB:6,thF:7,shF:8,thB:9,shB:10,skirt:11,scarf:12};
+const COAT=[8,9,10,11], COATB=[8,8,9,9], PANT=[1,2,3,4], PANTB=[0,1,2,2];
+const BOOT=[8,14,14,7], BOOTB=[8,8,8,14], GLOVE=[14,14,7,15], GLOVEB=[8,14,14,7], SCARF=[13,13,12,15];
+
+// hipX, hipY, 軀幹傾角, 頭傾角, 前腳, 後腳, 近手, 遠手
+const POSE = {
+  // 平常：挺直，手自然垂下
+  stand:[0,-24,2,4, 5,0,-5,0, 3,-21,-1,-21],
+  // 蓄力：越蹲越低，雙臂越拉越往後
+  c1:   [-1,-22,12,16, 6,0,-6,0, -3,-22,-2,-23],
+  c2:   [-3,-20,22,30, 8,0,-7,0, -8,-22,-7,-24],
+  c3:   [-4,-18,31,42, 9,0,-9,0, -12,-22,-10,-25],
+  c4:   [-5,-16,38,50, 9,0,-9,0, -14,-22,-12,-26],
+  c5:   [-7,-14,47,62, 9,0,-9,0, -15,-20,-13,-25],
+  // 硬推：後腿蹬直，雙臂向前頂
+  push0:[0,-18,40,50, 9,0,-9,0, 20,-28,19,-32],
+  push: [5,-19,48,60, 9,0,-9,0, 28,-30,27,-35],
+  // 被拉回：上身後仰，手被甩起
+  recoil:[-5,-19,-17,-26, 9,0,-10,0, 4,-35,3,-41],
+  back: [-7,-16,10,18, 9,0,-10,0, 5,-24,8,-28],
+  // 落地：往前衝過頭，跌低，再撐住
+  land1:[2,-19,42,56, 9,0,-6,0, 19,-18,20,-24],
+  land2:[4,-17,55,72, 12,0,-7,0, 24,-15,21,-12],
+  land3:[1,-17,58,76, 10,0,-8,0, 17,-10,19,-13],
+  land4:[-3,-14,62,92, 8,0,-6,0, 8,-9,9,-9],
+  // 想站直，只到一半
+  mid:  [-4,-21,46,72, 6,0,-5,0, 5,-15,4,-15],
+  half: [-3,-22,28,50, 6,0,-5,0, 4,-18,2,-18],
+  rise: [-1,-23,13,24, 5,0,-5,0, 4,-20,1,-20]
+};
+
+// 雙手撐膝：腿幾乎打直，背放平，頭垂下；吸氣時只有肩背抬起
+function kneePose(b){
+  return [-5,-21,69-b*11,112-b*18, 6,0,-5,0, 4,-12.5,3,-12];
+}
+
+function ik(ax,ay,bx,by,len,side){
+  let dx=bx-ax, dy=by-ay, d=Math.hypot(dx,dy)||.001;
+  const m = len*2-.05;
+  if(d>m){ bx=ax+dx/d*m; by=ay+dy/d*m; dx=bx-ax; dy=by-ay; d=m; }
+  const h = Math.sqrt(Math.max(0,len*len-d*d/4));
+  return {mx:(ax+bx)/2+dy/d*h*side, my:(ay+by)/2-dx/d*h*side, x:bx, y:by};
+}
+
+function rasterBody(p,root,o){
+  lay.fill(NONE);
+  const s = o.shake||0, a = o.beat||0, b = 1-a;
+  const upper = s>=3?b:0, shoulder = s>=2?b:0, hand = s>=1?a:0;
+  const only = o.only, flash = o.flash;
+
+  function cap(part,ax,ay,bx,by,ra,rb,ramp,edge,belt){
+    if(only && !only.has(part)) return;
+    const R = Math.max(ra,rb)+2;
+    const x0=Math.max(0,Math.floor(root+Math.min(ax,bx)-R)), x1=Math.min(W-1,Math.ceil(root+Math.max(ax,bx)+R));
+    const y0=Math.max(0,Math.floor(G+Math.min(ay,by)-R)), y1=Math.min(G-1,Math.ceil(G+Math.max(ay,by)+R));
+    const vx=bx-ax, vy=by-ay, vv=vx*vx+vy*vy||.001;
+    for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++){
+      const qx=x+.5-root, qy=y+.5-G;
+      const k=clamp(((qx-ax)*vx+(qy-ay)*vy)/vv,0,1);
+      const nx=qx-ax-vx*k, ny=qy-ay-vy*k, d=Math.hypot(nx,ny), r=lerp(ra,rb,k), i=y*W+x;
+      if(d<=r){
+        const l=(-nx*.6-ny*.8)/r;
+        const tone=l>.42?3:l>-.25?2:l>-.68?1:0;
+        let c=ramp[tone];
+        if(belt && k>.1 && k<.25) c=tone>1?14:8;
+        if(flash && (flash===true||flash.has(part))) c=tone>1?15:12;
+        lay[i]=c;
+      } else if(edge && d<=r+.9 && lay[i]!==NONE) lay[i]=ramp[0];
+    }
+  }
+
+  const hx=p[0]+upper, hy=p[1], L=p[2]*Math.PI/180, HA=p[3]*Math.PI/180;
+  const sx=hx+13*Math.sin(L)+shoulder, sy=hy-13*Math.cos(L);
+  const nx=hx+14.5*Math.sin(L)+shoulder, ny=hy-14.5*Math.cos(L);
+  const cx=nx+5.5*Math.sin(HA), cy=ny-5.5*Math.cos(HA);
+  const lf=ik(p[0],hy,p[4],p[5]-3,11,1), lb=ik(p[0],hy,p[6],p[7]-3,11,1);
+  const af=ik(sx,sy,p[8]+hand,p[9],8,-1), ab=ik(sx+1,sy,p[10]+(s>=1?b:0),p[11],8,-1);
+  const chest=5.3+(o.chest||0);
+
+  cap(P.uaB,sx+1,sy,ab.mx,ab.my,2.7,2.3,COATB);
+  cap(P.faB,ab.mx,ab.my,ab.x,ab.y,2.3,1.9,COATB);
+  cap(P.faB,ab.x,ab.y,ab.x+.5,ab.y,2.2,2.2,GLOVEB,true);
+
+  cap(P.thB,p[0]-1,hy,lb.mx,lb.my,3.4,2.8,PANTB);
+  cap(P.shB,lb.mx,lb.my,lb.x,lb.y,2.7,2.1,PANTB);
+  cap(P.shB,lb.x,lb.y-1,lb.x,lb.y+.7,2.4,2.4,BOOTB);
+  cap(P.shB,lb.x,lb.y+1,lb.x+4,lb.y+1.4,2.1,1.7,BOOTB);
+
+  cap(P.torso,hx,hy,hx+11.5*Math.sin(L)+shoulder,hy-11.5*Math.cos(L),4.6,chest,COAT,true,true);
+
+  cap(P.thF,p[0],hy,lf.mx,lf.my,3.6,3,PANT,true);
+  cap(P.shF,lf.mx,lf.my,lf.x,lf.y,2.9,2.2,PANT,true);
+  cap(P.shF,lf.x,lf.y-1.5,lf.x,lf.y+.6,2.6,2.6,BOOT,true);
+  cap(P.shF,lf.x,lf.y+.9,lf.x+4.4,lf.y+1.3,2.3,1.8,BOOT,true);
+
+  cap(P.skirt,hx,hy+.5,lerp(hx,lf.mx,.42)-.5,lerp(hy,lf.my,.42)+1,4.7,4.3,COAT,true);
+
+  // 帽兜完全包住頭，尖端朝後
+  cap(P.head,cx-Math.cos(HA)*5.5,cy-Math.sin(HA)*5.5+1.5,cx,cy,1.8,4.8,COAT,true);
+  cap(P.head,cx,cy,cx+.6*Math.sin(HA),cy-.6*Math.cos(HA),5.7,5.5,COAT,false);
+  cap(P.scarf,nx-3*Math.cos(L),ny-3*Math.sin(L),nx+3.2*Math.cos(L),ny+3.2*Math.sin(L),2,2,SCARF,true);
+
+  cap(P.uaF,sx,sy+.5,af.mx,af.my,3.1,2.6,COAT,true);
+  cap(P.faF,af.mx,af.my,af.x,af.y,2.6,2.1,COAT,true);
+  cap(P.faF,af.x,af.y,af.x+.6,af.y,2.5,2.5,GLOVE,true);
+}
+
+// 逐列位移：腳釘住，上半身往前扯；後面留下暗一階的拉長部分
+function smear(amount,torn){
+  tmp.set(lay);
+  lay.fill(NONE);
+  for(let y=0;y<G;y++){
+    const f=Math.pow(clamp((G-y-3)/32,0,1),.85);
+    const n=Math.round(amount*f*(torn?.8+hash(y>>1)*.4:1));
+    for(let x=0;x<W;x++){
+      let c = x>=n ? tmp[y*W+x-n] : NONE;
+      if(c===NONE) for(let k=n-1;k>=0;k--){
+        if(x-k>=0 && tmp[y*W+x-k]!==NONE){
+          c=DARK[tmp[y*W+x-k]];
+          if(torn){
+            const h=hash((y>>1)+77);
+            if(h<.28 && k<n*.75) c=NONE;
+            else if(h>.72) c=12;
+          }
+          break;
+        }
+      }
+      lay[y*W+x]=c;
+    }
+  }
+}
+
+function paintBody(mode){
+  if(mode==='ghost'){
+    for(let y=0;y<G;y++) for(let x=0;x<W;x++)
+      if(lay[y*W+x]!==NONE && ((x+y)&1)) scr[y*W+x]=13;
+    return;
+  }
+  const edge = mode==='left' ? 12 : 0;
+  for(let y=0;y<G;y++) for(let x=0;x<W;x++){
+    const i=y*W+x;
+    if(lay[i]!==NONE) scr[i]=lay[i];
+    else if((x>0&&lay[i-1]!==NONE)||(x<W-1&&lay[i+1]!==NONE)||(y>0&&lay[i-W]!==NONE)||(y<G-1&&lay[i+W]!==NONE)) scr[i]=edge;
+  }
+}
+
+function shadow(root,left,right){
+  for(let x=Math.round(root+left);x<=root+right;x++){
+    if(x<0||x>=W) continue;
+    for(let d=0;d<3;d++){
+      const i=(G+d)*W+x;
+      if(scr[i]>=3&&scr[i]<=6) scr[i]=Math.max(2,scr[i]-2);
+    }
+  }
+}
+
+/* ---------- 時間軸 ---------- */
+const X0 = 46, X1 = X0+SPAN;
+const T = {
+  push1:1.36, snap:1.80, crouch2:2.00, push2:2.30, freeze:2.60,
+  go:2.72, gone:2.78, land:2.86, fall:3.26, knee:3.46, tryUp:5.34
+};
+const KEYS = [
+  [0,'stand',X0],
+  [.60,'c1',X0],[.70,'c2',X0],[.83,'c3',X0],[1.00,'c4',X0],
+  [1.30,'push0',X0],[T.push1,'push',X0],
+  [T.snap,'recoil',X0-2],[1.92,'back',X0-2],
+  [T.crouch2,'c5',X0],
+  [T.push2,'push',X0],
+  [T.land,'land1',X1-9],[2.95,'land2',X1-6],[3.12,'land3',X1-3],[T.fall,'land4',X1-1],
+  [T.knee,'knee',X1],[T.tryUp,'mid',X1],[5.50,'half',X1],[5.90,'rise',X1]
+];
+// 腿沒跟上：前腿、後大腿、後小腿，分三批補齊
+const BATCH = [
+  {at:2.95, parts:[P.thF,P.shF]},
+  {at:3.12, parts:[P.thB]},
+  {at:3.26, parts:[P.shB]}
+];
+const ALL = Object.values(P);
+const BREATH = [[3.46,.50],[3.96,.62],[4.58,.76]];
+
+function breathing(t){
+  for(const [s,d] of BREATH) if(t<s+d){
+    const k=clamp((t-s)/d,0,1);
+    const v=k<.38 ? Math.sin(k/.38*Math.PI/2) : .5+.5*Math.cos((k-.38)/.62*Math.PI);
+    return Math.round(v*3)/3*1.5-.5;
+  }
+  return -.5;
+}
+
+function dust(t,t0,x,power,cam){
+  const age=t-t0;
+  if(age<0||age>.55) return;
+  const q=Math.floor(age*20)/20;
+  for(let i=0;i<9;i++){
+    const life=.28+hash(i+t0*9)*.27;
+    if(q>life) continue;
+    const k=q/life, dir=i%2?1:-1;
+    const dx=dir*(4+hash(i+20)*13*power*(1-(1-k)*(1-k)));
+    const dy=hash(i+40)*7*power*Math.sin(k*Math.PI*.75);
+    box(x+dx-cam,G-2-dy,k<.45?3:2,i%3?6:7);
+  }
+}
+
+// 呼氣：一團完整的色塊，往前下方飄，縮小後消失
+function breathPuff(t,cam){
+  for(const [s,d] of BREATH){
+    const a=(t-s-d*.40)/.48;
+    if(a<0||a>=1) continue;
+    const q=Math.floor(a*6)/6;
+    const x=X1+20+Math.round(q*8)-cam, y=G-19+Math.round(q*3);
+    const r=q<.34 ? 2+q*3 : 3*(1-(q-.34)*.9);
+    const c=q<.5?7:6;
+    disc(x,y,r,c);
+    disc(x+3,y+1,r*.75,c);
+    if(q>.1) disc(x+1,y-2,r*.6,c);
+  }
+}
+
+function draw(time){
+  const t=((time%DUR)+DUR)%DUR;
+  const ck=clamp((t-3.95)/1.45,0,1);
+  const cam=Math.round(SPAN*ck*ck*(3-2*ck));
+  const beat=Math.floor(t*20+1e-6)%2;
+
+  drawBackground(t,cam);
+  drawPlatform(cam);
+
+  let key=KEYS[0];
+  for(const k of KEYS) if(t>=k[0]) key=k;
+  const name=key[1];
+  const o={shake:0,beat,chest:0};
+  const br=breathing(t);
+  const pose=name==='knee' ? kneePose(br) : POSE[name].slice();
+  const root=key[2]-cam;
+
+  if(name==='knee'){ o.shake=1; o.chest=Math.max(0,br)*1.1; }
+  if(name==='stand') o.chest=t>.15&&t<.42?.8:0;
+  // 發抖：手 → 肩 → 整個上半身，腳始終不動
+  if(name==='c3') o.shake=1;
+  if(name==='c4') o.shake=t<1.12?1:2;
+  if(name==='push'&&t<T.snap) o.shake=2;
+  if(name==='c5') o.shake=t<2.12?2:3;
+  if(name==='push'&&t>=T.push2&&t<T.freeze) o.shake=3;
+  if(name==='mid'||name==='half') o.shake=2;
+  if(name==='rise') o.shake=1;
+
+  if(t>=T.gone && t<T.land){
+    // 人已不見，原地只剩還沒跟上的腿
+    const rest=new Set(BATCH.flatMap(b=>b.parts));
+    shadow(X0,-11,14);
+    rasterBody(POSE.push,X0,{only:rest,flash:t<T.gone+.03});
+    paintBody('left');
+  } else if(t>=T.land && t<T.fall+.05){
+    const waiting=new Set(), flash=new Set();
+    for(const b of BATCH){
+      if(t<b.at) b.parts.forEach(p=>waiting.add(p));
+      else if(t<b.at+.05) b.parts.forEach(p=>flash.add(p));
+    }
+    if(waiting.size){
+      const soon=new Set();
+      for(const b of BATCH) if(t>=b.at-.04&&t<b.at) b.parts.forEach(p=>soon.add(p));
+      shadow(X0,-11,-3);
+      rasterBody(POSE.push,X0,{only:waiting,flash:soon});
+      paintBody('left');
+      rasterBody(pose,root,{only:waiting});
+      paintBody('ghost');
+    }
+    shadow(root,-10,16);
+    o.only=new Set(ALL.filter(p=>!waiting.has(p)));
+    o.flash=t<T.land+.04 ? true : flash;
+    rasterBody(pose,root,o);
+    paintBody('solid');
+  } else {
+    shadow(root,pose[6]-3,pose[4]+8);
+    rasterBody(pose,root,o);
+    if(t>=T.push1&&t<T.snap){
+      const k=(t-T.push1)/(T.snap-T.push1);
+      smear(Math.round(7*(1-(1-k)*(1-k))),false);
+    } else if(t>=T.push2&&t<T.go){
+      const k=clamp((t-T.push2)/(T.freeze-T.push2),0,1);
+      smear(3+Math.round(8*(1-(1-k)*(1-k))),false);
+    } else if(t>=T.go&&t<T.gone) smear(t<T.go+.03?18:30,true);
+    paintBody('solid');
+  }
+
+  dust(t,T.push1,X0-10,.45,cam);
+  dust(t,T.snap,X0-6,.8,cam);
+  dust(t,T.push2,X0-10,.6,cam);
+  dust(t,T.land,X1-3,.9,cam);
+  dust(t,T.fall,X1+2,.9,cam);
+  breathPuff(t,cam);
+
+  const D=img.data;
+  for(let i=0,j=0;i<scr.length;i++,j+=4){
+    const c=PAL[scr[i]];
+    D[j]=c[0]; D[j+1]=c[1]; D[j+2]=c[2]; D[j+3]=255;
+  }
+  sctx.putImageData(img,0,0);
+  ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(small,0,0,960,540);
+}
+
+let playing=true, start=null;
+window.renderAt=t=>{ playing=false; draw(Number(t)||0); };
+function loop(now){
+  if(!playing) return;
+  if(start===null) start=now;
+  draw((now-start)/1000);
+  requestAnimationFrame(loop);
+}
+draw(0);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
