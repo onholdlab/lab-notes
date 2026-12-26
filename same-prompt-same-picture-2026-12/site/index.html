@@ -26,6 +26,8 @@ p{margin:0 0 14px;max-width:44em}h2{font-size:22px;line-height:1.4;font-weight:9
 #play{position:fixed;inset:0;z-index:9;background:#0b1512;color:#fff;display:flex;flex-direction:column}
 #play .st{flex:1;display:grid;place-items:center;overflow:hidden}#play .fr{overflow:hidden}#play iframe{border:0;width:960px;height:540px;transform-origin:0 0;display:block;background:#0b1512}
 #play .ct{display:flex;justify-content:space-between;align-items:center;padding:6px 18px calc(12px + env(safe-area-inset-bottom))}#nn{text-align:center;font-size:15px;line-height:1.5}#play button{min-height:54px;min-width:64px;font-weight:700}#play button:last-child{text-align:right}#play button:focus-visible{color:#8db4ff}
+/* X 的內建瀏覽器會蓋住底部：點選列改貼上面，播放的按鈕放到動畫上面 */
+.x section{display:flex;flex-direction:column}.x .ft{order:-1;bottom:auto;top:0;z-index:2;padding:8px 0}.x main{padding-bottom:150px}.x #play .ct{order:-1;padding:10px 18px}.x #play .st{padding-bottom:150px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 <script data-goatcounter="https://onholdlab.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
@@ -37,6 +39,7 @@ p{margin:0 0 14px;max-width:44em}h2{font-size:22px;line-height:1.4;font-weight:9
 <div id="play" role="dialog" aria-modal="true" hidden><div class="st"><div class="fr"></div></div><div class="ct"><button id="pv"></button><span id="nn"></span><button id="nx"></button><button id="cl"></button></div></div>
 <script>
 fetch('data.json').then(r=>r.json()).then(D=>{
+if(/TwitterAndroid|Twitter for i/.test(navigator.userAgent))document.documentElement.classList.add('x');
 const $=i=>document.getElementById(i),q=new URLSearchParams(location.search);
 let saved='';try{saved=(localStorage.getItem('ohl_lang')||'').replace(/"/g,'')}catch{}
 let lang=[q.get('lang'),/\/en\//.test(document.referrer)?'en':/\/lab-notes\/same-prompt/.test(document.referrer)&&'zh',saved,navigator.language].filter(Boolean).map(x=>x.slice(0,2).toLowerCase()).find(x=>x==='zh'||x==='en')||'en';
@@ -65,7 +68,7 @@ function draw(){
  mark();
  $('pv').textContent=U.prev;$('nx').textContent=U.next;$('cl').textContent=U.close;
 }
-const size=()=>{const s=document.querySelector('#play .st'),k=Math.min(s.clientWidth/960,s.clientHeight/540),f=s.firstElementChild;f.style.width=960*k+'px';f.style.height=540*k+'px';if(f.firstElementChild)f.firstElementChild.style.transform='scale('+k+')'};
+const size=()=>{const s=document.querySelector('#play .st'),k=Math.min(s.clientWidth/960,(s.clientHeight-parseFloat(getComputedStyle(s).paddingBottom))/540),f=s.firstElementChild;f.style.width=960*k+'px';f.style.height=540*k+'px';if(f.firstElementChild)f.firstElementChild.style.transform='scale('+k+')'};
 function show(){const w=list[at],f=el('iframe',{src:'works/'+w.id+'.html',title:D.topics[topic].name[lang]});f.setAttribute('sandbox','allow-scripts');
  $('play').hidden=false;document.body.style.overflow='hidden';document.querySelectorAll('body>.in').forEach(e=>e.inert=true);
  document.querySelector('#play .fr').replaceChildren(f);size();$('nn').innerHTML='';$('nn').append(D.ui[lang]['g'+w.g[0]],el('br'),(at+1)+' / '+list.length);$('pv').disabled=!at;$('nx').disabled=at===list.length-1;$('cl').focus({preventScroll:true})}
