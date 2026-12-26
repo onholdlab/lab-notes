@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;background:#05070c}
+body{display:flex;align-items:center;justify-content:center;overflow:hidden}
+canvas{display:block;max-width:100vw;max-height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script>
+(function () {
+'use strict';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = 160, H = 54, CW = 6, CH = 10, N = W * H, TAU = Math.PI * 2, DUR = 6;
+const small = document.createElement('canvas');
+small.width = W; small.height = H;
+const sctx = small.getContext('2d'), img = sctx.createImageData(W, H);
+
+const hash = n => { const s = Math.sin(n * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); };
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const smooth = (a, b, v) => { v = clamp((v - a) / (b - a), 0, 1); return v * v * (3 - 2 * v); };
+const frac = v => v - Math.floor(v);
+const RAMP = " .,:;-~=+*coahk#%@";
+
+const base = new Float32Array(N * 3);   // 靜態街景
+const S = new Float32Array(N * 3);      // 窗外
+const B = new Float32Array(N * 3);      // 模糊後的窗外
+const T = new Float32Array(N * 3);
+const C = new Float32Array(N * 3);      // 最終顏色
+const front = new Array(N).fill(null);  // 路燈柱與長椅
+const fog0 = new Float32Array(N), fog = new Float32Array(N);
+const dither = new Float32Array(N);
+const G = new Array(N).fill(null);
+
+const LX = 610, LY = 182, SILL = 43;
+
+/* ---------- 靜態資料 ---------- */
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  const i = y * W + x, X = x * CW + 3, Y = y * CH + 5;
+  dither[i] = hash(i * 1.37 + 5);
+  let k = Y / 310, r = 6 + 9 * k, g = 13 + 17 * k, b = 29 + 27 * k;
+  const bl = Math.floor((X + 20) / 78), lx = (X + 20) - bl * 78;
+  const top = 232 + hash(bl + 3) * 42 + Math.abs(lx / 78 - .5) * 44;
+  if (Y > top && Y < 320) {
+    r = 7; g = 11; b = 20;
+    const wx = Math.floor((lx - 12) / 18), wy = Math.floor((Y - 270) / 20);
+    const inX = lx > 12 && lx < 66 && (lx - 12) % 18 < 11, inY = Y > 270 && Y < 310 && (Y - 270) % 20 < 11;
+    if (inX && inY && hash(bl * 31 + wx * 7 + wy * 13) > .8) { r = 104; g = 70; b = 34; }
+  }
+  if (Y >= 320) {
+    k = (Y - 320) / 120;
+    r = 13 + 8 * k; g = 20 + 9 * k; b = 34 + 12 * k;
+    if (y === 37) { r += 14; g += 17; b += 21; }
+  }
+  const dx = X - LX, dy = Y - LY, d = Math.hypot(dx, dy);
+  let a = Math.exp(-d / 26) * 210 + Math.exp(-d / 120) * 62;
+  if (dy > 0 && Y < 405) {
+    const w = dy * .42 + 9;
+    a += Math.exp(-(dx / w) * (dx / w)) * 36 * (1 - dy / 300);
+  }
+  if (Y > 340) a += Math.exp(-Math.pow(dx / 98, 2) - Math.pow((Y - 388) / 19, 2)) * 118;
+  base[i * 3] = r + a; base[i * 3 + 1] = g + a * .72; base[i * 3 + 2] = b + a * .38;
+
+  // 路燈
+  if (x === 108 && y >= 17 && y <= 39) front[i] = [74, 62, 54, '|'];
+  if (y === 16 && x >= 101 && x <= 108) front[i] = [92, 76, 60, x === 108 ? '.' : '_'];
+  if (y === 17 && x >= 99 && x <= 103) front[i] = [255, 226, 164, '@'];
+  if (y === 18 && x >= 100 && x <= 102) front[i] = [255, 206, 126, '#'];
+  if (y === 39 && x >= 107 && x <= 109) front[i] = [84, 68, 54, '#'];
+  // 空長椅
+  if ((y === 35 || y === 37) && x >= 87 && x <= 98) front[i] = [156, 108, 62, '='];
+  if (y === 36 && (x === 88 || x === 97)) front[i] = [112, 78, 48, '|'];
+  if (y === 38 && (x === 88 || x === 97)) front[i] = [120, 82, 50, '|'];
+
+  // 玻璃霧氣，中央有一塊被手抹開
+  const n = Math.sin(x * .31 + y * .5) * .5 + Math.sin(x * .13 - y * .37 + 2) * .5;
+  const e = Math.hypot((X - 628) / 244, (Y - 285 + (X - 628) * .07) / 137) + n * .07;
+  const e2 = Math.hypot((X - 220) / 85, (Y - 260) / 95) + n * .1;
+  let f = Math.min(smooth(.78, 1.1, e), .35 + .65 * smooth(.6, 1.15, e2));
+  f *= .62 + .25 * smooth(150, 430, Y) + n * .06;
+  fog0[i] = clamp(f, 0, .92);
+}
+
+const rain = [];
+for (let i = 0; i < 230; i++) {
+  const near = hash(i + 900) > .68;
+  rain.push({ x: hash(i * 3 + 1) * 175 - 4, p: hash(i * 5 + 2), n: near ? 10 + Math.floor(hash(i) * 4) : 6 + Math.floor(hash(i) * 3),
+    len: near ? 4 : 2, a: near ? 1 : .5, near });
+}
+const beads = [];
+for (let i = 0; i < 330; i++) {
+  beads.push({ x: Math.floor(hash(i * 7 + 41) * W), y: Math.floor(hash(i * 11 + 73) * SILL), z: hash(i * 13 + 5), p: hash(i + 77) });
+}
+const runs = [];
+for (let i = 0; i < 25; i++) {
+  runs.push({ x: 14 + (i + hash(i + 300) * .9) * 5.45, p: hash(i * 9 + 21), c: hash(i + 60) > .78 ? 2 : 1,
+    len: 9 + hash(i + 400) * 13, w: hash(i + 500) * TAU });
+}
+const splash = [];
+for (let i = 0; i < 46; i++)
+  splash.push({ x: Math.floor(hash(i + 610) * W), y: 33 + Math.floor(hash(i + 710) * 10), p: hash(i + 810), n: 5 + Math.floor(hash(i + 910) * 5) });
+
+/* ---------- 工具 ---------- */
+function put(x, y, r, g, b, ch) {
+  if (x < 0 || x >= W || y < 0 || y >= H) return;
+  const i = y * W + x;
+  C[i * 3] = r; C[i * 3 + 1] = g; C[i * 3 + 2] = b; G[i] = ch || null;
+}
+function blur() {
+  const rx = 5, ry = 3;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let r = 0, g = 0, b = 0;
+    for (let k = -rx; k <= rx; k++) {
+      const j = (y * W + clamp(x + k, 0, W - 1)) * 3;
+      r += S[j]; g += S[j + 1]; b += S[j + 2];
+    }
+    const o = (y * W + x) * 3, q = 2 * rx + 1;
+    T[o] = r / q; T[o + 1] = g / q; T[o + 2] = b / q;
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let r = 0, g = 0, b = 0;
+    for (let k = -ry; k <= ry; k++) {
+      const j = (clamp(y + k, 0, H - 1) * W + x) * 3;
+      r += T[j]; g += T[j + 1]; b += T[j + 2];
+    }
+    const o = (y * W + x) * 3, q = 2 * ry + 1;
+    B[o] = r / q; B[o + 1] = g / q; B[o + 2] = b / q;
+  }
+}
+
+/* ---------- 窗外 ---------- */
+function outside(s, car) {
+  const cx = car.x, on = car.a;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, o = i * 3, X = x * CW + 3, Y = y * CH + 5;
+    let r = base[o], g = base[o + 1], b = base[o + 2];
+    // 濕路面上搖晃的燈影
+    if (Y > 392) {
+      const w = 17 + 5 * Math.sin(Y * .21 + s * TAU * 3);
+      const q = Math.exp(-Math.pow((X - LX) / w, 2)) * (62 + 30 * Math.sin(Y * .5 - s * TAU * 5));
+      r += q; g += q * .7; b += q * .36;
+    }
+    if (on > 0) {
+      const dx = X - cx;
+      if ((dx > 0 && dx < 100 && Y > 325 && Y < 352) || (dx > 24 + (325 - Y) * .5 && dx < 78 - (325 - Y) * .4 && Y > 303 && Y <= 325)) {
+        r = 11; g = 15; b = 24;
+        if (Y > 303 && Y < 316) { r = 34; g = 42; b = 55; }
+      }
+      const dy = Y - 340, d = Math.hypot(dx, dy), db = Math.hypot(dx - 100, dy);
+      let h = Math.exp(-d / 15) * 270 + Math.exp(-d / 74) * 72;
+      if (dx < 0) {
+        const w = 8 - dx * .16;
+        h += Math.exp(-Math.pow((dy - 4 + dx * .03) / w, 2)) * 88 * Math.exp(dx / 145);
+      }
+      let red = Math.exp(-db / 13) * 190 + Math.exp(-db / 48) * 38;
+      if (Y > 352) {
+        const m = (.65 + .35 * Math.sin(Y * .7 + s * TAU * 6)) * Math.exp(-(Y - 352) / 48);
+        h += Math.exp(-Math.pow(dx / 15, 2)) * 120 * m;
+        red += Math.exp(-Math.pow((dx - 100) / 12, 2)) * 100 * m;
+      }
+      h *= on; red *= on;
+      r += h + red; g += h * .92 + red * .16; b += h * .74 + red * .12;
+    }
+    const f = front[i];
+    if (f) { r = f[0] + r * .12; g = f[1] + g * .12; b = f[2] + b * .12; G[i] = f[3]; }
+    S[o] = r; S[o + 1] = g; S[o + 2] = b;
+  }
+  for (const p of rain) {
+    const q = frac(p.p + s * p.n), hy = q * (H + 8) - 4;
+    for (let k = 0; k < p.len; k++) {
+      const y = Math.floor(hy) - k, x = Math.floor(p.x - hy * .13 + k * .13);
+      if (x < 0 || x >= W || y < 0 || y >= SILL) continue;
+      const i = y * W + x, o = i * 3, a = p.a * (1 - k / (p.len + 1));
+      if (front[i]) continue;
+      S[o] += a * (15 + S[o] * .55); S[o + 1] += a * (22 + S[o + 1] * .55); S[o + 2] += a * (32 + S[o + 2] * .55);
+      G[i] = p.near ? (k === 0 ? '/' : '|') : (k === 0 ? "'" : ':');
+    }
+  }
+  for (const p of splash) {
+    const q = frac(p.p + s * p.n);
+    if (q > .42) continue;
+    const a = 1 - q / .42, sp = q < .16 ? 0 : 1;
+    for (let k = -sp; k <= sp; k += 2) {
+      const x = p.x + k;
+      if (x >= 0 && x < W) {
+        const i = p.y * W + x, o = i * 3;
+        if (!front[i]) {
+          S[o] += a * (18 + S[o] * .5); S[o + 1] += a * (25 + S[o + 1] * .5); S[o + 2] += a * (34 + S[o + 2] * .5);
+          G[i] = sp ? (k < 0 ? '\\' : '/') : 'v';
+        }
+      }
+      if (!sp) break;
+    }
+  }
+}
+
+/* ---------- 玻璃 ---------- */
+function runPos(p, s) {
+  const q = frac(p.p + s * p.c);
+  return (q + .049 * Math.sin(q * TAU * 3)) * (SILL + 26) - 3;
+}
+const runX = (p, y) => Math.round(p.x + Math.sin(y * .23 + p.w) * 1.3 + Math.sin(y * .09 + p.w * 2) * 1.2);
+
+function glass(s) {
+  fog.set(fog0);
+  // 窗邊的人看不見，只有呼吸留在玻璃上
+  const br = frac(s * 2 + .1), ba = smooth(0, .25, br) * (1 - smooth(.3, 1, br)) * .42;
+  for (let y = 25; y < SILL; y++) for (let x = 56; x < 96; x++) {
+    const d = Math.hypot((x * 6 - 452) / 72, (y * 10 - 350) / 48);
+    const i = y * W + x;
+    fog[i] = Math.min(.94, fog[i] + ba * Math.exp(-d * d * 1.5));
+  }
+  for (const p of runs) {
+    const hy = runPos(p, s);
+    for (let k = 0; k < p.len + 8; k++) {
+      const y = Math.floor(hy) - k;
+      if (y < 0 || y >= SILL) continue;
+      const x = runX(p, y);
+      if (x >= 0 && x < W) fog[y * W + x] *= .2 + .8 * (k / (p.len + 8));
+    }
+  }
+  for (let y = 0; y < SILL; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, o = i * 3, f = fog[i], n = .84 + dither[i] * .32;
+    const warm = Math.exp(-Math.pow((x - 60) / 38, 2) - Math.pow((y - 43) / 12, 2)) * 24;
+    C[o] = S[o] * (1 - f) + (B[o] * .92 + 27 * n + warm) * f;
+    C[o + 1] = S[o + 1] * (1 - f) + (B[o + 1] * .92 + 38 * n + warm * .65) * f;
+    C[o + 2] = S[o + 2] * (1 - f) + (B[o + 2] * .92 + 51 * n + warm * .35) * f;
+    if (f > .4) G[i] = null;
+  }
+  for (const b of beads) {
+    const i = b.y * W + b.x, o = i * 3;
+    const j = (clamp(b.y + 5, 0, SILL - 1) * W + clamp(b.x + 2, 0, W - 1)) * 3;
+    const a = (.45 + b.z * .7) * (.88 + .12 * Math.sin(TAU * (s * 2 + b.p)));
+    C[o] = C[o] * .6 + (30 + B[j] * 1.05) * a;
+    C[o + 1] = C[o + 1] * .6 + (43 + B[j + 1] * 1.05) * a;
+    C[o + 2] = C[o + 2] * .6 + (58 + B[j + 2] * 1.05) * a;
+    G[i] = b.z > .88 ? '0' : b.z > .64 ? 'o' : b.z > .34 ? ',' : '.';
+  }
+  for (const p of runs) {
+    const hy = runPos(p, s), fy = Math.floor(hy);
+    for (let k = Math.ceil(p.len); k >= 0; k--) {
+      const y = fy - k;
+      if (y < 0 || y >= SILL) continue;
+      const x = runX(p, y);
+      if (x < 0 || x >= W) continue;
+      const i = y * W + x, o = i * 3;
+      const a = k === 0 ? 1.35 : .72 * Math.pow(1 - k / (p.len + 1), 1.25);
+      C[o] += a * (54 + B[o] * .9); C[o + 1] += a * (76 + B[o + 1] * .9); C[o + 2] += a * (98 + B[o + 2] * .85);
+      if (k === 0) G[i] = '0';
+      else if (k === 1) G[i] = 'o';
+      else if (a > .12) {
+        const nx = runX(p, y + 1);
+        G[i] = nx > x ? '\\' : nx < x ? '/' : k < p.len * .55 ? '|' : ':';
+      }
+    }
+  }
+}
+
+/* ---------- 室內 ---------- */
+function cup(cx, dir, covered, tint, lift) {
+  const top = 43, bot = 51;
+  for (let x = -12; x <= 12; x++) {           // 杯碟
+    const a = 1 - Math.abs(x) / 17, l = x < 0 ? 1 : .72;
+    put(cx + x, 52, 205 * a * l * tint[0], 164 * a * l * tint[1], 118 * a * l * tint[2], Math.abs(x) === 12 ? (x < 0 ? '(' : ')') : '=');
+  }
+  const hs = [[9, 45, '_'], [10, 45, '_'], [11, 46, dir > 0 ? '\\' : '/'], [12, 47, '|'], [11, 48, dir > 0 ? '/' : '\\'], [10, 49, '-'], [9, 49, '-']];
+  for (const h of hs) put(cx + dir * h[0], h[1], 178 * tint[0], 137 * tint[1], 96 * tint[2], h[2]);
+  for (let y = top; y <= bot; y++) {
+    const q = (y - top) / (bot - top), hw = Math.round(8.4 - 2.6 * Math.pow(q, 2.5));
+    for (let x = -hw; x <= hw; x++) {
+      const n = x / (hw + .5), nz = Math.sqrt(1 - n * n);
+      let l = .17 + .87 * Math.max(0, -n * .62 + nz * .72) - q * .16;
+      l += Math.exp(-Math.pow((n + .55) / .13, 2)) * .17 + lift * Math.max(0, n) * .5;
+      let ch = null;
+      if (y === top) { l = l * .55 + .52; ch = '='; }
+      if (y === top + 1 && !covered && Math.abs(x) < hw - 1) l *= .93;
+      if (Math.abs(x) === hw && y > top) ch = x < 0 ? (q > .75 ? '\\' : '|') : (q > .75 ? '/' : '|');
+      put(cx + x, y, 238 * l * tint[0], 192 * l * tint[1], 140 * l * tint[2], ch);
+    }
+  }
+  if (covered) {                               // 蓋著，替晚到的人保溫
+    const rows = [[42, 9], [41, 6], [40, 1]];
+    for (const [y, hw] of rows) for (let x = -hw; x <= hw; x++) {
+      const n = x / (hw + 1), l = .5 - n * .32 + (y === 41 ? .12 : 0) + lift * Math.max(0, n) * .5;
+      put(cx + x, y, 238 * l * tint[0], 196 * l * tint[1], 148 * l * tint[2],
+        y === 40 ? (x === 0 ? '_' : '.') : Math.abs(x) === hw ? (x < 0 ? '/' : '\\') : y === 42 ? '=' : '-');
+    }
+  } else {
+    for (let x = -7; x <= 7; x++) put(cx + x, 42, 128 - x * 6, 82 - x * 4, 46 - x * 2, Math.abs(x) === 7 ? '.' : '~');
+  }
+}
+
+function room(s, car) {
+  const near = car.a * Math.exp(-Math.pow((car.x - LX) / 330, 2));
+  // 窗框
+  for (let y = 0; y < SILL; y++) for (let x = 0; x < W; x++) {
+    const v = x >= 52 && x <= 55, h = y === 11 || y === 12, e = y < 2 || x < 7 || x > 152;
+    if (!v && !h && !e) continue;
+    const l = .48 + .52 * Math.exp(-Math.pow((x - 52) / 65, 2)) * (.45 + .55 * y / SILL);
+    let k = l * (.88 + dither[y * W + x] * .2), ch;
+    if (v && !(h && x > 52 && x < 55)) { k *= x === 52 ? 1.25 : x === 55 ? .6 : .85; ch = x === 52 || x === 55 ? '|' : ':'; }
+    else if (h) { k *= y === 11 ? 1.12 : .62; ch = y === 11 ? '=' : '-'; }
+    else { k *= .7; ch = '#'; }
+    const c = near * (x === 55 || y === 12 ? 34 : 8);
+    put(x, y, 118 * k + c, 75 * k + c, 47 * k + c * .9, ch);
+  }
+  // 窗台
+  for (let y = SILL; y < H; y++) for (let x = 0; x < W; x++) {
+    const X = x * CW, q = (y - SILL) / 10;
+    let l = .17 + .83 * Math.exp(-Math.pow((X - 370) / 310, 2));
+    l *= y === SILL ? 1.35 : .84 - .3 * q;
+    const gr = .82 + .18 * Math.sin(y * 2.7 + Math.sin(x * .07 + y) * 2.2) + (hash(y * 91 + Math.floor((x + y * 7) / 9)) - .5) * .22;
+    l *= gr;
+    // 杯影
+    for (const c of [66, 88]) l *= 1 - .5 * Math.exp(-Math.pow((x - c - 11) / 8, 2) - Math.pow((y - 51) / 2.1, 2));
+    const sw = near * Math.exp(-Math.pow((X - (1130 - car.x * .85)) / 150, 2)) * (1 - q * .6) * 62;
+    put(x, y, 154 * l + sw, 92 * l + sw * .94, 50 * l + sw * .8,
+      y === SILL ? '=' : gr > .98 ? '=' : gr > .8 ? '-' : gr > .68 ? '~' : '.');
+  }
+  cup(66, -1, false, [1, .94, .86], near * .35);
+  cup(88, 1, true, [.8, .94, 1.12], near * .6);
+
+  // 熱氣
+  for (let y = 19; y < 43; y++) {
+    const u = (42 - y) / 23, fade = smooth(0, .1, u) * Math.pow(1 - u, 1.15);
+    for (let w = 0; w < 2; w++) {
+      const ph = w * 2.4, m = yy => 66 + (w ? 2.4 : -2) + Math.sin(yy * .36 + s * TAU * 2 + ph) * (.5 + (42 - yy) * .12)
+        + Math.sin(yy * .17 + s * TAU + ph) * (42 - yy) * .09;
+      const c = m(y), slope = m(y - 1) - c, wd = .75 + u * 1.7;
+      const pulse = .72 + .28 * Math.sin(y * .5 + s * TAU * 3 + ph * 2);
+      for (let x = Math.floor(c - 5); x <= c + 5; x++) {
+        const a = Math.exp(-Math.pow((x - c) / wd, 2)) * fade * pulse;
+        if (a < .04) continue;
+        const o = (y * W + x) * 3;
+        C[o] += 172 * a; C[o + 1] += 153 * a; C[o + 2] += 132 * a;
+        if (a > .15) G[y * W + x] = slope > .28 ? '/' : slope < -.28 ? '\\' : (x + y) & 1 ? '(' : ')';
+      }
+    }
+  }
+  // 窗簾
+  for (let y = 0; y < H; y++) {
+    const sway = Math.sin(TAU * s + y * .06) * .55 * (y / H);
+    const tie = Math.exp(-Math.pow((y - 33) / 9, 2));
+    const L = 21 - 8 * tie + sway + Math.sin(y * .1) * .8, R = 146 + 6 * tie + sway;
+    for (let x = 0; x < W; x++) {
+      let u, side;
+      if (x < L) { u = x / L; side = 0; } else if (x > R) { u = (W - x) / (W - R); side = 1; } else continue;
+      const fold = Math.sin(u * 17 + Math.sin(y * .07) * .7 + sway * .5), band = y === 33 || y === 34;
+      let l = (.42 + .34 * fold) * (side ? .55 : .86) * (.62 + .38 * y / H);
+      if (u > .92) l *= 1.35;
+      if (band) l = side ? .48 : .8;
+      const c = near * u * 14;
+      put(x, y, (band ? 174 : 146) * l + c, (band ? 112 : 52) * l + c, (band ? 57 : 50) * l + c,
+        band ? '=' : fold > .55 ? '|' : fold > .05 ? (side ? '(' : ')') : fold > -.55 ? ':' : '.');
+    }
+  }
+}
+
+/* ---------- 輸出成字元 ---------- */
+function output() {
+  const D = img.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, o = i * 3;
+    const vx = (x - 80) / 80, vy = (y - 28) / 28, v = 1 - .34 * smooth(.55, 1.4, Math.hypot(vx, vy));
+    for (let k = 0; k < 3; k++) { C[o + k] = Math.max(0, C[o + k] * v); D[i * 4 + k] = Math.min(255, C[o + k]); }
+    D[i * 4 + 3] = 255;
+  }
+  sctx.putImageData(img, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#04060b';
+  ctx.fillRect(0, 0, 960, 540);
+  ctx.imageSmoothingEnabled = true;
+  ctx.globalAlpha = .4;
+  ctx.drawImage(small, 0, 0, 960, 540);
+  ctx.globalAlpha = 1;
+  ctx.font = 'bold 10px Menlo, Consolas, "DejaVu Sans Mono", "Courier New", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  let last = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, o = i * 3, r = C[o], g = C[o + 1], b = C[o + 2];
+    let ch = G[i];
+    if (!ch) {
+      const l = Math.min(1, (r * .32 + g * .5 + b * .18) / 235);
+      ch = RAMP[clamp(Math.floor(Math.pow(l, .72) * 17 + dither[i] * .9), 0, 17)];
+      if (ch === ' ') continue;
+    }
+    const R = Math.min(255, r * 1.42 + 7) & 248, Q = Math.min(255, g * 1.42 + 8) & 248, U = Math.min(255, b * 1.42 + 10) & 248;
+    const key = R << 16 | Q << 8 | U;
+    if (key !== last) { ctx.fillStyle = 'rgb(' + R + ',' + Q + ',' + U + ')'; last = key; }
+    ctx.fillText(ch, x * CW + 3, y * CH + 5.5);
+  }
+  // 柔光
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = .15;
+  ctx.drawImage(small, 0, 0, 960, 540);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function draw(t) {
+  t = ((Number(t) || 0) % DUR + DUR) % DUR;
+  const s = t / DUR;
+  // 車燈靠近，在路燈旁慢下來，然後開走
+  const u = clamp((t - .7) / 4.6, 0, 1), p = u + .8 * Math.sin(TAU * u) / TAU;
+  const car = { x: 1240 - 1260 * p, a: smooth(0, .08, u) * (1 - smooth(.9, 1, u)) };
+  G.fill(null);
+  outside(s, car);
+  blur();
+  glass(s);
+  room(s, car);
+  output();
+}
+
+let playing = true;
+window.renderAt = function (t) { playing = false; draw(t); };
+
+let t0 = null;
+function loop(now) {
+  if (!playing) return;
+  if (t0 === null) t0 = now;
+  draw((now - t0) / 1000);
+  requestAnimationFrame(loop);
+}
+draw(0);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

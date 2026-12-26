@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;background:#06070b}
+body{display:flex;align-items:center;justify-content:center;overflow:hidden}
+canvas{display:block;max-width:100vw;max-height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script>
+(function(){
+'use strict';
+const W=960,H=540,CW=6,CH=10,NX=160,NY=54,N=NX*NY,DUR=6,TAU=Math.PI*2;
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const fr=v=>v-Math.floor(v);
+const h=n=>fr(Math.sin(n*127.1+311.7)*43758.5453);
+const cl=(v,a,b)=>v<a?a:v>b?b:v;
+const ss=(a,b,v)=>{v=cl((v-a)/(b-a),0,1);return v*v*(3-2*v)};
+const F=()=>new Float32Array(N);
+
+/* ---------- 字模 ---------- */
+const masks=[];
+(function(){
+  const g=document.createElement('canvas');g.width=CW;g.height=CH;
+  const q=g.getContext('2d',{willReadFrequently:true});
+  q.font='bold 10px Menlo,Consolas,"DejaVu Sans Mono","Courier New",monospace';
+  q.textAlign='center';q.textBaseline='middle';q.fillStyle='#fff';
+  for(let c=0;c<127;c++){
+    const m=new Float32Array(CW*CH);
+    if(c>32){
+      q.clearRect(0,0,CW,CH);q.fillText(String.fromCharCode(c),CW/2,CH/2+.5);
+      const d=q.getImageData(0,0,CW,CH).data;
+      for(let i=0;i<m.length;i++)m[i]=d[i*4+3]/255;
+    }
+    masks.push(m);
+  }
+})();
+const code=s=>s.charCodeAt(0);
+const RAMP=[...' .,:;-=+*ox%#@'].map(code);
+
+/* ---------- 靜態場景 ---------- */
+const VX=300,VY=265,CX=715,CY=408;
+const mat=new Uint8Array(N),och=new Uint8Array(N);
+const br=F(),bg=F(),bb=F(),lr=F(),fog=F(),rim=F(),gnd=F();
+const ar=F(),ag=F(),ab=F(),dir=F(),kan=F(),dith=F(),lamps=[];
+for(const z of [1.25,2.4,4.5,9]){
+  const s=1/z;
+  lamps.push({s,x:VX+175*s,base:VY+130*s,top:VY-150*s,hx:VX+138*s});
+}
+function setObj(i,r,g,b,d,c){mat[i]=6;ar[i]=r;ag[i]=g;ab[i]=b;dir[i]=d;och[i]=c?code(c):0}
+
+for(let y=0;y<NY;y++)for(let x=0;x<NX;x++){
+  const i=y*NX+x,px=x*CW+3,py=y*CH+5;
+  dith[i]=h(i*1.37)-.5;
+  dir[i]=1;
+  kan[i]=1.5/(1+((px-CX)**2+(py-CY)**2)/(140*140));
+
+  /* 窗外：一條往遠處去的街 */
+  const g=cl(py/VY,0,1);
+  let r=13+18*g,gg=22+24*g,b=40+30*g;
+  const left=px<VX,lat=left?170:260;
+  const s=Math.abs(px-VX)/lat,z=1/Math.max(s,.02);
+  const id=Math.floor(z*1.3)+(left?0:50);
+  const hh=(left?165:108)*(.78+.4*h(id+3));
+  const hgt=(VY-py)/Math.max(s,.02);
+  const wallBase=VY+130*s;
+  if(py>VY&&py>=wallBase){
+    const depth=(py-VY)/130;
+    const road=px>VX-135*depth&&px<VX+165*depth;
+    const k=road?1:1.4;
+    r=15*k+8*(1-depth);gg=23*k+10*(1-depth);b=34*k+12*(1-depth);
+    gnd[i]=1;
+    if(Math.abs(px-VX-165*depth)<4||Math.abs(px-VX+135*depth)<4){r+=16;gg+=21;b+=26}
+  }else if(hgt<hh&&s>.04){
+    r=9;gg=13;b=22;
+    if(hh-hgt<9/Math.max(s,.3)){r=22;gg=31;b=46}
+    const u=fr(z*5.2),v=fr(hgt/42),cell=Math.floor(z*5.2)*7+Math.floor(hgt/42)*31+(left?0:900);
+    if(hgt>-60&&u>.25&&u<.75&&v>.3&&v<.75&&s>.18){
+      if(h(cell+17)<.13){r=135;gg=88;b=40}else{r=16;gg=23;b=36}
+    }
+  }
+  for(let n=0;n<lamps.length;n++){
+    const L=lamps[n],S=L.s,dx=px-L.hx,dy=py-L.top;
+    const d2=dx*dx+dy*dy;
+    let e=.62*Math.pow(S,.4)/(1+d2/Math.pow(48*S+5,2))+1.5*Math.exp(-d2/Math.pow(11*S+3,2));
+    if(dy>0&&py<L.base){
+      const w=8*S+dy*.42;
+      e+=.17*Math.exp(-Math.pow(dx/w,4))*(1-.45*dy/(L.base-L.top));
+    }
+    const pool=Math.pow(dx/(76*S),2)+Math.pow((py-L.base)/(19*S+2),2);
+    if(gnd[i])e+=.6*Math.exp(-pool);
+    r+=235*e;gg+=158*e;b+=78*e;
+    if(gnd[i]&&py>L.base-4){
+      lr[i]+=.62*Math.exp(-Math.pow(dx/(13*S+4),2))*Math.exp(-(py-L.base)/(85*S+8));
+    }
+    if(n<3&&Math.abs(px-L.x)<=3.01&&py>L.top&&py<L.base){r=66;gg=60;b=56;if(n<2)och[i]=code('|')}
+    if(n===0&&py>L.top-8&&py<L.top+3&&px>L.hx-10&&px<L.x+4){r=Math.max(r,150);gg=Math.max(gg,110);b=Math.max(b,70);och[i]=code('=')}
+  }
+  br[i]=r;bg[i]=gg;bb[i]=b;
+
+  /* 霧氣，與用手抹開的一塊 */
+  const ex=(px-VX)/190,ey=(py-255)/140,th=Math.atan2(ey,ex);
+  const e=Math.hypot(ex,ey)+.05*Math.sin(3*th+1)+.035*Math.sin(7*th+.4);
+  let f=ss(.92,1.05,e);
+  [[205,418],[262,402],[348,426],[412,392]].forEach(q=>{
+    if(Math.abs(px-q[0])<4&&py>330&&py<q[1])f*=.25;
+  });
+  fog[i]=f*(.76+.08*Math.sin(px*.021+Math.sin(py*.03)*2)+.08*py/430);
+  rim[i]=Math.exp(-Math.pow((e-1.06)/.035,2));
+
+  /* 室內 */
+  let m=0;
+  if(px<66||px>894||py<30||py>418||(px>540&&px<558))m=1;
+  if(m){
+    ar[i]=118;ag[i]=82;ab[i]=62;
+    och[i]=code(py<30||py>418?(y%2?'=':'-'):(x%3===0?'|':x%3===1?':':'|'));
+    if(px>540&&px<546){ar[i]*=.6;ag[i]*=.6;ab[i]*=.6}
+  }
+  if(py>430){
+    m=3;
+    const gr=.72+.28*Math.sin(px*.013+Math.sin(py*.09)*3+py*.25);
+    ar[i]=132*gr;ag[i]=84*gr;ab[i]=54*gr;
+    och[i]=code(h(i+90)<.12?'~':h(i+90)<.55?'-':h(i+90)<.8?'=':'_');
+    for(const c of [625,805]){
+      const far=(px-c)*(c<CX?-1:1);
+      if(far>20&&far<150&&Math.abs(py-482)<13)dir[i]*=.32+.5*ss(60,150,far);
+    }
+  }
+  if(py>505){m=4;ar[i]=150;ag[i]=98;ab[i]=64;och[i]=code('=')}
+  if(py>515){m=5;ar[i]=44;ag[i]=34;ab[i]=38;och[i]=code(x%7===0?'|':'.')}
+  const lc=88+15*Math.sin(py*.012+.6),rc=892-12*Math.sin(py*.011+.3);
+  if(px<lc||px>rc){
+    m=2;
+    const ph=Math.sin(px*.23+Math.sin(py*.012)*1.6),k=.62+.42*ph;
+    ar[i]=128*k;ag[i]=50*k;ab[i]=52*k;
+    och[i]=code(ph>.6?'#':ph>.1?'|':ph>-.5?':':'.');
+  }
+  mat[i]=m;
+}
+
+/* 兩個杯子與中間的蠟燭 */
+[[625,0],[805,1]].forEach(([c,lid])=>{
+  const side=c<CX?1:-1;
+  const A=lid?[205,112,92]:[205,205,192];
+  for(let y=34;y<50;y++)for(let x=0;x<NX;x++){
+    const i=y*NX+x,px=x*CW+3,py=y*CH+5;
+    if(Math.abs(px-c)<64&&y===48){
+      const n=(px-c)/64;
+      setObj(i,190,178,158,.55+.4*n*side,Math.abs(n)>.9?(n<0?'(':')'):'=');
+    }
+    const hx=(px-(c-side*46))/25,hy=(py-436)/24,hd=Math.hypot(hx,hy);
+    if(hd>.62&&hd<1.12&&(px-c)*side<-40)
+      setObj(i,A[0],A[1],A[2],.32,Math.abs(hy)>.65?'=':side>0?'(':')');
+    if(y>=40&&y<=47){
+      const v=(py-405)/70,hw=y<45?46:46-18*Math.pow((v-.6)/.4,1.5),n=(px-c)/hw;
+      if(Math.abs(n)<=1){
+        let d=.23+.82*Math.max(0,n*side*.75+.28);
+        let ch=n<-.9?'(':n>.9?')':'';
+        if(y===40){d+=.22;ch=Math.abs(n)>.9?(n<0?'(':')'):'='}
+        if(y===43&&Math.abs(n)<.88){d*=.65;ch=x%2?'~':'-'}
+        setObj(i,A[0],A[1],A[2],d,ch);
+      }
+    }
+    if(lid){
+      const n=(px-c)/(y===39?58:y===38?38:8);
+      if((y===39||y===38||y===37)&&Math.abs(n)<=1)
+        setObj(i,214,190,162,.5+.4*Math.max(0,n*side+.25),
+          y===37?'o':y===38?(n<-.86?'/':n>.86?'\\':'-'):(Math.abs(n)>.93?(n<0?'(':')'):'='));
+    }
+  }
+});
+for(let y=43;y<49;y++)for(let x=0;x<NX;x++){
+  const px=x*CW+3,n=(px-CX)/(y===48?26:13);
+  if(Math.abs(n)<=1)setObj(y*NX+x,y===48?170:238,y===48?112:192,y===48?66:138,
+    y===43?1.05:.8-.05*(y-43),y===48?'=':n<-.75?'|':n>.75?'|':y===43?'-':':');
+}
+
+/* ---------- 雨的參數（週期都整除 6 秒） ---------- */
+const rain=[],runs=[],hits=[],beads=[];
+for(let n=0;n<230;n++)rain.push({x:h(n+1)*180,k:7+Math.floor(h(n+400)*6),p:h(n+800),l:2+Math.floor(h(n+1200)*4),a:.45+.75*h(n+1600)});
+for(let n=0;n<44;n++)runs.push({x:12+h(n+2000)*136,k:h(n+2100)<.62?1:2,p:h(n+2200),l:12+h(n+2300)*18,
+  a:.6+.38*h(n+2400),w:2+Math.floor(h(n+2500)*4),q:h(n+2600)*TAU,b:.6+.5*h(n+2700)});
+for(let n=0;n<170;n++)hits.push({x:Math.floor(11+h(n+3000)*138),y:Math.floor(3+h(n+3200)*38),k:1+Math.floor(h(n+3400)*3),p:h(n+3600),b:.55+.6*h(n+3800)});
+for(let n=0;n<330;n++)beads.push({i:Math.floor(3+h(n+4000)*38)*NX+Math.floor(11+h(n+4400)*138),
+  c:code('.,:\'o.'[Math.floor(h(n+4800)*6)]),b:.3+.5*h(n+5200),q:h(n+5600)*TAU});
+
+/* ---------- 每格合成 ---------- */
+const R=F(),G=F(),B=F(),rn=F(),clr=F(),C=new Uint8Array(N),rc=new Uint8Array(N);
+const img=ctx.createImageData(W,H),D=img.data;
+for(let i=3;i<D.length;i+=4)D[i]=255;
+const sm=document.createElement('canvas');sm.width=120;sm.height=68;
+const sx=sm.getContext('2d');
+
+function water(i,a,c,wash){
+  if(i<0||i>=N||mat[i])return;
+  const l=.55+wash*.8;
+  R[i]=R[i]*(1+.35*a)+a*(92*l+30*kan[i]);
+  G[i]=G[i]*(1+.35*a)+a*(126*l+17*kan[i]);
+  B[i]=B[i]*(1+.35*a)+a*(158*l+6*kan[i]);
+  C[i]=c;
+}
+const runX=(q,y)=>q.x+1.5*Math.sin(y*.21+q.q)+.8*Math.sin(y*.47+q.q*3);
+
+function draw(time){
+  const t=((time%DUR)+DUR)%DUR,w=TAU*t/DUR;
+  rn.fill(0);clr.fill(0);rc.fill(0);
+  const flick=1+.05*Math.sin(w*7)+.04*Math.sin(w*11+1)+.025*Math.sin(w*17+2);
+  const wash=Math.exp(-Math.pow((t-3.95)/(t<3.95?.75:.42),2));
+
+  for(const q of rain){
+    const head=fr(t*q.k/DUR+q.p)*(NY+8)-2;
+    for(let j=0;j<q.l;j++){
+      const y=Math.floor(head)-j;if(y<0||y>=NY)continue;
+      const xf=q.x-y*.36,x=Math.floor(xf);if(x<0||x>=NX)continue;
+      const i=y*NX+x;rn[i]=Math.max(rn[i],q.a*(1-j/q.l));
+      rc[i]=Math.floor(xf+.36)!==x?47:124;
+    }
+  }
+  for(const q of runs){
+    const p=fr(t*q.k/DUR+q.p);
+    q.h=(46+q.l)*(p-q.a*Math.sin(TAU*q.w*p)/(TAU*q.w));
+    for(let y=Math.max(3,Math.floor(q.h-q.l));y<=q.h&&y<42;y++){
+      const i=y*NX+Math.round(runX(q,y));
+      clr[i]=Math.max(clr[i],1-(q.h-y)/q.l);
+    }
+  }
+
+  /* 遠方駛近、又經過的車燈 */
+  const p=(t-.5)/3.4,on=ss(0,.18,p)*(1-ss(1,1.13,p));
+  const s=Math.pow(14/.75,p)/14,hx=VX+82*s,hy=VY+138*s,sep=25*s;
+  const core=1/Math.pow(8*s+2.5,2),halo=1/Math.pow(75*s+9,2);
+
+  for(let y=0;y<NY;y++)for(let x=0;x<NX;x++){
+    const i=y*NX+x,px=x*CW+3,py=y*CH+5;
+    let r,g,b,c=0;
+    if(mat[i]===0){
+      r=br[i];g=bg[i];b=bb[i];
+      if(lr[i]>.004){
+        const q=lr[i]*(.78+.42*Math.sin(w*4+py*.42+Math.sin(px*.3))+.2*Math.sin(w*7-py*.8+px*.2));
+        r+=235*q;g+=145*q;b+=65*q;
+      }
+      if(on>.001){
+        const dy=py-hy,a=px-hx+sep,d=px-hx-sep,dc=px-hx;
+        let e=1.7*(Math.exp(-(a*a+dy*dy)*core)+Math.exp(-(d*d+dy*dy)*core))
+          +(.24+.42*Math.min(1,s))/(1+(dc*dc+dy*dy)*halo);
+        if(gnd[i]&&dy>0){
+          const rw=9*s+3;
+          e+=(.8+.2*Math.sin(w*9+py*.6))*.65*(Math.exp(-a*a/(rw*rw))+Math.exp(-d*d/(rw*rw)))*Math.exp(-dy/(80*s+8));
+        }
+        e*=on;r+=225*e;g+=226*e;b+=205*e;
+      }
+      if(rn[i]){
+        const v=rn[i]*(15+.42*Math.min(255,(r+g+b)/3));
+        r+=v*.95;g+=v*1.12;b+=v*1.35;
+      }
+      const f=fog[i]*(1-.75*clr[i]);
+      const k=1-.52*f;
+      r=r*k+f*(27+24*wash+17*kan[i]*flick);
+      g=g*k+f*(39+27*wash+10*kan[i]*flick);
+      b=b*k+f*(54+29*wash+4*kan[i]*flick);
+      const m=rim[i]*(12+12*wash);r+=m;g+=m*1.3;b+=m*1.5;
+      if(f<.55){if(och[i])c=och[i];if(rn[i]>.18)c=rc[i]}
+    }else{
+      const k=kan[i]*dir[i]*flick*(mat[i]===2?.85:1);
+      const wa=wash*(mat[i]===5?.08:.38);
+      r=ar[i]*(.17+k+wa)*1.02;
+      g=ag[i]*(.2+k*.86+wa*1.1);
+      b=ab[i]*(.31+k*.65+wa*1.3);
+      c=och[i];
+    }
+    R[i]=r;G[i]=g;B[i]=b;C[i]=c;
+  }
+
+  /* 玻璃上的水 */
+  for(const q of beads)water(q.i,q.b*(.8+.2*Math.sin(w*2+q.q)),q.c,wash);
+  for(const q of hits){
+    const a=fr(t*q.k/DUR+q.p)*DUR/q.k,i=q.y*NX+q.x;
+    if(a<.09)water(i,1.35*q.b,42,wash);
+    else if(a<.24){
+      const v=q.b*(1-(a-.09)/.3);
+      water(i-1,v,40,wash);water(i+1,v,41,wash);water(i,v*.6,46,wash);
+    }else if(a<1.5)water(i,q.b*.8*(1-(a-.24)/1.26),a<.7?111:46,wash);
+  }
+  for(const q of runs){
+    const hd=Math.floor(q.h);
+    for(let y=Math.max(3,Math.floor(q.h-q.l));y<=hd&&y<42;y++){
+      const xx=Math.round(runX(q,y)),pr=Math.round(runX(q,y-1)),d=hd-y,i=y*NX+xx;
+      if(d===0)water(i,1.45*q.b,48,wash);
+      else{
+        const v=Math.max(0,1-(q.h-y)/q.l);
+        const ch=xx>pr?92:xx<pr?47:v>.55?124:v>.28?58:46;
+        water(i,(d===1?.95:.7)*v*q.b,ch,wash);
+      }
+    }
+  }
+
+  /* 熱氣：只有一杯在冒 */
+  for(let y=17;y<40;y++){
+    const py=y*CH+5,u=(400-py)/230,env=ss(0,.12,u)*(1-ss(.35,1,u));
+    for(let n=0;n<2;n++){
+      const ph=py*.041+w*3+n*2.4;
+      const xc=625+(n?13:-12)+Math.sin(ph)*(5+20*u)+Math.sin(py*.02+w)*9*u;
+      const wd=5+12*u,sl=Math.cos(ph);
+      for(let x=Math.floor((xc-30)/CW);x<(xc+30)/CW;x++){
+        const i=y*NX+x,dx=x*CW+3-xc;
+        const a=env*Math.exp(-dx*dx/(wd*wd))*(.72+.28*Math.sin(py*.065+w*4+n));
+        if(a<.05||mat[i]===6)continue;
+        R[i]+=122*a;G[i]+=112*a;B[i]+=105*a;
+        if(a>.2)C[i]=a>.55?(sl>.3?41:sl<-.3?40:124):(dith[i]>0?126:39);
+      }
+    }
+  }
+
+  /* 燭火 */
+  const lean=2.4*Math.sin(w*3)+1.5*Math.sin(w*8+1);
+  for(let y=36;y<43;y++)for(let x=113;x<126;x++){
+    const i=y*NX+x,px=x*CW+3,py=y*CH+5,v=(428-py)/38;
+    const dx=px-CX-lean*Math.max(0,v);
+    const hw=v<0?0:9*Math.sqrt(Math.max(0,v+.12))*Math.max(0,1.12*flick-v)*1.55;
+    const gl=.55*Math.exp(-(dx*dx+(py-CY)**2)/900);
+    R[i]+=210*gl;G[i]+=115*gl;B[i]+=38*gl;
+    if(v>=0&&hw>1.5&&Math.abs(dx)<hw+1){
+      const q=1-Math.abs(dx)/(hw+1);
+      R[i]=255;G[i]=165+80*q;B[i]=60+120*q*(1-v*.5);
+      C[i]=q>.55?(v>.8?94:64):dx<0?40:41;
+    }
+  }
+
+  /* 轉成字元像素 */
+  for(let y=0;y<NY;y++)for(let x=0;x<NX;x++){
+    const i=y*NX+x,vx=(x-80)/96,vy=(y-27)/36;
+    const vg=1-.42*Math.min(1,Math.pow(vx*vx+vy*vy,1.4));
+    const r=R[i]*vg,g=G[i]*vg,b=B[i]*vg;
+    let c=C[i];
+    if(!c){
+      const l=Math.pow(cl((.3*r+.55*g+.15*b)/255,0,1),.62)+dith[i]*.09;
+      c=RAMP[cl(Math.floor(l*RAMP.length),1,RAMP.length-1)];
+    }
+    const m=masks[c],r0=r*.3+3,g0=g*.3+4,b0=b*.3+7;
+    const r1=r*1.32+9-r0,g1=g*1.32+11-g0,b1=b*1.32+15-b0;
+    let k=0;
+    for(let yy=0;yy<CH;yy++){
+      let o=((y*CH+yy)*W+x*CW)*4;
+      for(let xx=0;xx<CW;xx++,o+=4){
+        const a=m[k++];
+        D[o]=r0+r1*a;D[o+1]=g0+g1*a;D[o+2]=b0+b1*a;
+      }
+    }
+  }
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;
+  ctx.putImageData(img,0,0);
+
+  /* 柔光 */
+  sx.globalCompositeOperation='copy';
+  sx.imageSmoothingEnabled=true;sx.imageSmoothingQuality='high';
+  sx.drawImage(cv,0,0,120,68);
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+  ctx.globalCompositeOperation='lighter';ctx.globalAlpha=.34;
+  ctx.drawImage(sm,0,0,W,H);
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;
+}
+
+/* ---------- 播放 ---------- */
+let raf=0,t0=null;
+function loop(n){
+  if(t0===null)t0=n;
+  draw(((n-t0)/1000)%DUR);
+  raf=requestAnimationFrame(loop);
+}
+window.renderAt=function(t){
+  cancelAnimationFrame(raf);   /* 外部指定時間後，停在那一刻 */
+  draw(+t||0);
+};
+draw(0);
+raf=requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;background:#070b1a}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;max-width:100%;max-height:100%;image-rendering:pixelated}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script>
+(function(){
+'use strict';
+const W=240,H=135,LOOP=6,P=128,GY=100,X1=56,X2=184,POP=3;
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const lo=document.createElement('canvas');lo.width=W;lo.height=H;
+const lc=lo.getContext('2d'),img=lc.createImageData(W,H);
+const buf=new Uint32Array(img.data.buffer);
+
+/* ---------- 工具 ---------- */
+const C=h=>{const n=parseInt(h.slice(1),16);
+  return ((255<<24)|((n&255)<<16)|(n&0xff00)|(n>>16))>>>0;};
+const mix=(a,b,f)=>{
+  const r=(a&255)+((b&255)-(a&255))*f,
+        g=(a>>8&255)+((b>>8&255)-(a>>8&255))*f,
+        l=(a>>16&255)+((b>>16&255)-(a>>16&255))*f;
+  return ((255<<24)|(l<<16)|(g<<8)|r)>>>0;};
+const cl=(v,a=0,b=1)=>v<a?a:v>b?b:v;
+const lerp=(a,b,f)=>a+(b-a)*f;
+const ease=u=>{u=cl(u);return u*u*(3-2*u);};
+const hash=n=>{const s=Math.sin(n*127.1+11.7)*43758.5453;return s-Math.floor(s);};
+const mod=(a,b)=>((a%b)+b)%b;
+const BM=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+const bay=(x,y)=>(BM[(y&3)*4+(x&3)]+.5)/16;
+function kf(t,k){
+  if(t<=k[0][0])return k[0][1];
+  for(let i=k.length-1;i>=0;i--)if(t>=k[i][0]){
+    if(i===k.length-1)return k[i][1];
+    return lerp(k[i][1],k[i+1][1],ease((t-k[i][0])/(k[i+1][0]-k[i][0])));
+  }
+}
+function px(x,y,c){
+  x=Math.round(x);y=Math.round(y);
+  if(x>=0&&y>=0&&x<W&&y<H)buf[y*W+x]=c;
+}
+function disc(cx,cy,r,c,den){
+  cx=Math.round(cx);cy=Math.round(cy);const R=Math.ceil(r);
+  for(let y=-R;y<=R;y++)for(let x=-R;x<=R;x++)
+    if(x*x+y*y<=r*r+.3&&(den===undefined||bay(cx+x,cy+y)<den))px(cx+x,cy+y,c);
+}
+function glow(cx,cy,r,c,s){
+  if(s<=0||r<1)return;
+  cx=Math.round(cx);cy=Math.round(cy);
+  for(let y=Math.max(0,Math.floor(cy-r));y<Math.min(H,cy+r);y++)
+    for(let x=Math.max(0,Math.floor(cx-r));x<Math.min(W,cx+r);x++){
+      const d=Math.hypot(x-cx,y-cy)/r;if(d>=1)continue;
+      const q=Math.floor(s*(1-d)*4+bay(x,y))/4;
+      if(q>0)buf[y*W+x]=mix(buf[y*W+x],c,Math.min(.85,q*.7));
+    }
+}
+function ring(cx,cy,r,c,den){
+  const n=Math.ceil(r*7);
+  for(let i=0;i<n;i++){
+    const a=i/n*Math.PI*2;
+    if(hash(i*3.3)<den)px(cx+Math.cos(a)*r,cy+Math.sin(a)*r*.75,c);
+  }
+}
+
+const CREAM=C('#fff4cc'),AMB=C('#ffb54d'),EMB=C('#f0613a'),
+      DUST=C('#a9c9b0'),DUST2=C('#6b9c97'),NIGHT=C('#080c22');
+
+/* ---------- 靜態天空 ---------- */
+const sky=new Uint32Array(W*H);
+(function(){
+  const R=['#0b1029','#101a3b','#15284e','#1b3b60','#23546f','#32707c','#4c8e87','#74ae94','#a3cca4'].map(C);
+  const moon=C('#c4dfbd'),moon2=C('#a7cdb2'),moon3=C('#8cb8a8');
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const edge=Math.pow(Math.abs(x-120)/120,2)*1.3;
+    let v=y/108*8.2-edge+Math.max(0,1-Math.hypot(x-120,y-62)/62)*1.7;
+    let c=R[cl(Math.floor(v+bay(x,y)),0,8)];
+    const d=Math.hypot(x-120,y-62);
+    if(d<33){
+      const s=((x-120)*.5+(y-62)*.7)/33+bay(x,y)*.35;
+      c=s>.62?moon3:s>.12?moon2:moon;
+      for(const q of [[108,48,6],[131,57,4],[118,72,5],[101,64,3],[127,42,3]]){
+        const e=Math.hypot(x-q[0],y-q[1]);
+        if(e<q[2])c=(x-q[0]+y-q[1]<-q[2]*.4)?moon3:moon2;
+      }
+    }
+    sky[y*W+x]=c;
+  }
+  for(let i=0;i<75;i++){
+    const x=Math.floor(hash(i+1)*W),y=Math.floor(hash(i+90)*hash(i+140)*68);
+    if(Math.hypot(x-120,y-62)<38)continue;
+    sky[y*W+x]=C(i%6?'#4d8391':'#cfe6c8');
+  }
+  // 橫雲
+  const cloud=(cx,cy,w,a,b)=>{
+    for(let x=-w;x<=w;x++){
+      const u=1-Math.abs(x)/w;
+      const h=Math.floor(u*3+Math.sin(x*.33+cx)*1.1*u+u);
+      for(let k=0;k<=h;k++){
+        const X=cx+x,Y=cy-k;
+        if(X>=0&&X<W&&Y>=0)sky[Y*W+X]=k===h?a:b;
+      }
+    }
+  };
+  cloud(96,44,30,C('#7fb09f'),C('#3d7480'));
+  cloud(150,71,34,C('#97c4a7'),C('#4c8a87'));
+  cloud(30,35,34,C('#32657a'),C('#1c405f'));
+  cloud(214,48,36,C('#3b7381'),C('#214e69'));
+  // 遠山
+  const mt=(base,amp,seed,c,hi)=>{
+    let prev=0;
+    for(let x=0;x<W;x++){
+      const h=Math.round(base-amp*(Math.abs(Math.sin(x*.031+seed))*.6+Math.abs(Math.sin(x*.083+seed*2))*.3+Math.sin(x*.4+seed)*.05));
+      for(let y=h;y<H;y++)sky[y*W+x]=(y-h<2&&h<=prev)?hi:c;
+      prev=h;
+    }
+  };
+  mt(108,20,1.2,C('#437f85'),C('#69a497'));
+  mt(113,16,3.9,C('#2c6071'),C('#47818a'));
+})();
+
+/* ---------- 石柱圖塊 ---------- */
+const PW=50,PH=62,pillar=new Uint32Array(PW*PH);
+(function(){
+  const d=C('#13213a'),m=C('#21394f'),l=C('#345a69'),h=C('#5b8d8c'),top=C('#b6dcb4'),moss=C('#5f9e6e'),moss2=C('#356f60');
+  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){
+    const cap=y<7,ins=cap?(y===6?1:0):4+(hash(y*2+(x<25?1:7))<.18?1:0);
+    if(x<ins||x>=PW-ins)continue;
+    const row=Math.floor((y-7)/8),off=(row&1)*7;
+    const jy=(y-7)%8===0,jx=(x+off)%14===0;
+    let c=m;const n=hash(x*1.7+y*37.3);
+    if(cap){c=y===0?top:y===1?h:y<5?l:m;if(x%17===5&&y>1)c=d;}
+    else{
+      c=x>PW-13?l:x<13?d:m;
+      if(n<.07)c=d;else if(n>.95)c=l;
+      if(jy||jx)c=d;
+      else if((y-7)%8===1&&x>12)c=x>PW-13?h:l;
+      if(y<10)c=d;
+    }
+    const g=2+Math.floor(hash(Math.floor(x/2)*5.1)*6);
+    if(y>0&&y<g&&hash(Math.floor(x/7)*9.7)>.45)c=y===g-1?moss2:moss;
+    pillar[y*PW+x]=c;
+  }
+})();
+const isChunk=(x,y)=>x>36+Math.abs((y%8)-4)*.7&&y<20-(x-36)*.25;
+
+/* 裂縫路徑（相對柱頂中心） */
+const cracks=[];
+for(let b=0;b<6;b++){
+  let x=(b-2.5)*3,y=1;const dir=(b-2.5)*.42;
+  for(let i=0;i<32;i++){
+    cracks.push([Math.round(x),Math.round(y),i/32]);
+    if(hash(b*50+i)<.62)y++;else x+=hash(b*77+i*3)<.5+dir*.38?1:-1;
+    if(Math.abs(x)>19)break;
+  }
+}
+
+/* ---------- 人物 ---------- */
+// 髖 頸 頭 後膝 後腳 前膝 前腳 後肘 後手 前肘 前手
+const POSE={
+ stand:[0,-13, 1,-22, 2,-27, -2,-7, -4,-1, 3,-7, 3,-1, 0,-17, 1,-12, 2,-17, 4,-12],
+ brace:[-3,-11, 2,-19, 5,-23, -7,-6, -10,-1, 5,-7, 6,-1, 6,-14, 11,-17, 5,-13, 10,-15],
+ hunch:[-4,-9, 3,-15, 7,-17, -9,-5, -11,-1, 6,-7, 7,-1, 6,-9, 9,-12, 3,-8, 8,-10],
+ reach:[-1,-11, 6,-18, 10,-21, -7,-6, -12,-1, 6,-7, 7,-1, 11,-18, 16,-19, 10,-15, 16,-16],
+ recoil:[-3,-10, -5,-19, -5,-24, -3,-5, -7,-1, 3,-7, 7,-2, 0,-20, 5,-22, -1,-15, 5,-17],
+ land:[-3,-9, 4,-15, 8,-17, -8,-5, -11,-1, 5,-7, 5,-1, 10,-12, 14,-8, 5,-10, 10,-6],
+ kneel:[-5,-8, 4,-13, 8,-13, -5,-2, -11,-1, 4,-7, 3,-1, 9,-7, 12,-1, 6,-7, 8,-1],
+ half:[-4,-11, 3,-18, 7,-21, -6,-5, -8,-1, 5,-7, 4,-1, 7,-13, 6,-8, 2,-12, 5,-8]
+};
+POSE.sag=POSE.half.map((v,i)=>lerp(v,POSE.kneel[i],.45));
+const KEYS=[[0,'stand'],[.35,'stand'],[.85,'brace'],[1.32,'hunch'],[1.45,'reach'],[1.7,'reach'],
+ [1.8,'recoil'],[2.12,'brace'],[2.65,'hunch'],[2.8,'reach'],[3,'reach'],[3,'land'],[3.25,'land'],
+ [3.55,'kneel'],[4.5,'kneel'],[4.85,'half'],[5.07,'sag'],[5.4,'half'],[5.85,'stand'],[6,'stand']];
+function poseAt(t){
+  let i=KEYS.length-1;while(i>0&&t<KEYS[i][0])i--;
+  const a=POSE[KEYS[i][1]];if(i===KEYS.length-1)return a.slice();
+  const b=POSE[KEYS[i+1][1]],u=ease((t-KEYS[i][0])/(KEYS[i+1][0]-KEYS[i][0]));
+  return a.map((v,j)=>lerp(v,b[j],u));
+}
+const GW=80,GH=60,OX=44,OY=52,G=new Uint8Array(GW*GH),T=new Uint8Array(GW*GH);
+const PAL=[0,'#171226','#8f2438','#d8452f','#ff9350','#2b2947','#4a4a73','#7a4a3e','#f0cf9f','#0f0b1b','#ffe7ab','#d08c50'].map(v=>v?C(v):0);
+const gs=(x,y,c)=>{x=Math.round(x)+OX;y=Math.round(y)+OY;if(x>0&&y>0&&x<GW-1&&y<GH-1)G[y*GW+x]=c;};
+function gl(x0,y0,x1,y1,w,c){
+  const n=Math.ceil(Math.max(Math.abs(x1-x0),Math.abs(y1-y0),1)*1.5);
+  for(let i=0;i<=n;i++){
+    const x=Math.round(lerp(x0,x1,i/n)),y=Math.round(lerp(y0,y1,i/n)),o=(w-1)>>1;
+    for(let a=0;a<w;a++)for(let b=0;b<w;b++)gs(x+a-o,y+b-o,c);
+  }
+}
+function gp(pts,c){
+  for(let y=-OY+1;y<GH-OY-1;y++)for(let x=-OX+1;x<GW-OX-1;x++){
+    let ins=false;
+    for(let i=0,j=pts.length-1;i<pts.length;j=i++){
+      const a=pts[i],b=pts[j];
+      if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])ins=!ins;
+    }
+    if(ins)gs(x,y,c);
+  }
+}
+function buildFigure(p,t,wind){
+  G.fill(0);
+  const [hx,hy,nx,ny,ex,ey,kbx,kby,fbx,fby,kfx,kfy,ffx,ffy,ebx,eby,hbx,hby,efx,efy,hfx,hfy]=p;
+  const ph=t*Math.PI*3; // 每 6 秒整數圈
+  // 後手、雙腿
+  gl(nx+1,ny+2,ebx,eby,2,2);gl(ebx,eby,hbx,hby,2,2);gl(hbx,hby,hbx+1,hby,2,8);
+  gl(hx-1,hy,kbx,kby,3,5);gl(kbx,kby,fbx,fby-1,3,5);gl(fbx-1,fby-1,fbx+2,fby-1,2,7);
+  gl(hx+1,hy,kfx,kfy,3,6);gl(kfx,kfy,ffx,ffy-1,3,6);gl(ffx-1,ffy-1,ffx+2,ffy-1,2,7);
+  // 斗篷
+  const fl=1+wind*8+Math.sin(ph)*(.7+wind*1.5),wv=Math.sin(ph-1)*(.6+wind*2);
+  const hem=Math.min(-2,hy+8-wind*5+wv);
+  gp([[nx+3.5,ny-1],[nx-3,ny-1.5],[(nx+hx)/2-5-fl*.3,(ny+hy)/2],[hx-6-fl,hem],
+      [hx-3-fl*.6,hem-1.5],[hx-2-fl*.3,Math.min(-2,hem+1.5)],[hx+1,Math.min(-3,hy+5)],[hx+4,Math.min(-3,hy+5)],[hx+4,hy-1]],3);
+  gl(nx-1,ny+4,hx-3-fl*.4,hem-2,1,2);
+  gl(nx+1,ny+5,hx,Math.min(-4,hy+3),1,2);
+  // 前手
+  gl(nx,ny+4,efx,efy+1,3,2);gl(efx,efy+1,hfx-1,hfy+1,2,2);
+  gl(nx,ny+3,efx,efy,2,4);gl(efx,efy,hfx,hfy,2,3);gl(hfx,hfy,hfx+1,hfy,2,8);
+  // 圍巾尾
+  const L=15;
+  for(let k=0;k<2;k++)for(let i=0;i<L-k*4;i++){
+    const u=i/L,x=nx-3-i*(.75+wind*.35),
+      y=ny+k*2+i*lerp(.55,-.35,wind)+Math.sin(ph*2-i*.5-k)*u*(1.4+wind*3.5);
+    const yy=Math.min(-2,y);gs(x,yy,k?11:10);gs(x,yy+1,11);
+  }
+  // 兜帽，裡面只有陰影
+  gp([[ex-1,ey-5],[ex-8,ey-2.5],[ex-4,ey+4],[ex+1,ey+4]],3);
+  for(let y=-5;y<=5;y++)for(let x=-5;x<=5;x++)
+    if(x*x+y*y<19)gs(ex+x,ey+y,3);
+  for(let y=-2;y<=3;y++)for(let x=1;x<=4;x++)
+    if((x-3)*(x-3)/4+(y-.5)*(y-.5)/7<1)gs(ex+x,ey+y,9);
+  gl(nx-3,ny,nx+3,ny+.6,2,10);gl(nx-2,ny+2,nx+3,ny+2,1,11);
+  // 光影與描邊
+  T.set(G);
+  for(let y=1;y<GH-1;y++)for(let x=1;x<GW-1;x++){
+    const i=y*GW+x;
+    if(T[i]===3){
+      if(!T[i-GW]||(!T[i+1]&&T[i+GW]))G[i]=4;
+      else if(!T[i+GW]||!T[i-1]||(!T[i-2]&&bay(x,y)<.5))G[i]=2;
+    }else if(!T[i]&&(T[i-1]||T[i+1]||T[i-GW]||T[i+GW]))G[i]=1;
+  }
+}
+
+/* ---------- 主繪製 ---------- */
+const chargeK=[[.4,0],[1.3,.6],[1.68,.68],[1.8,.1],[2.05,.2],[2.75,1],[3,1]];
+const stretchK=[[1.35,0],[1.48,.27],[1.66,.4],[1.75,0],[2.7,0],[2.82,.4],[2.93,.52],[3,.86]];
+function drawPillar(sx,sy,broken,fall){
+  const x0=Math.round(sx)-25,y0=Math.round(sy);
+  if(x0>W||x0<-PW)return;
+  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){
+    const c=pillar[y*PW+x];if(!c)continue;
+    const f=broken&&isChunk(x,y);
+    px(x0+x+(f?Math.floor(fall*.09):0),y0+y+(f?fall:0),c);
+  }
+}
+function renderAt(time){
+  const t=mod(Number(time)||0,LOOP),q=Math.floor(t*20);
+  const e=t<POP?kf(t,chargeK):0;
+  const after=t-POP;
+  // 鏡頭與震動
+  const cam=P*ease((t-4.2)/1.6);
+  let sh=e>.6?(e-.6)*2.6:0;
+  for(const s of [[1.72,2.5,.3],[3,5,.45],[3.2,2.6,.3]]){
+    const a=t-s[0];if(a>=0&&a<s[2])sh=Math.max(sh,s[1]*(1-a/s[2]));
+  }
+  const qx=Math.round((hash(q*1.3)-.5)*2*sh),qy=Math.round((hash(q*2.7+5)-.5)*1.5*sh);
+  const X=w=>w-cam+qx,Y=y=>y+qy;
+
+  buf.set(sky);
+  // 遠處拱橋：每輪恰好移動一個週期
+  const a1=C('#1e4b60'),a2=C('#2f6673'),a3=C('#4f8d8a');
+  const ac=Math.round(cam*.5-qx*.5);
+  for(let y=94;y<H;y++)for(let x=0;x<W;x++){
+    const u=mod(x+ac,64);let c=0;
+    if(y>=104&&y<110)c=y===104?a3:y===109?a1:a2;
+    else if(y>=110){
+      const dx=u-37;
+      if(u<10)c=u>6?a2:a1;
+      else if(y<137-Math.sqrt(Math.max(0,729-dx*dx)))c=a1;
+    }else if(u>1&&u<9&&y>96+(u%3))c=u>6?a3:a1;
+    if(c)buf[y*W+x]=c;
+  }
+  // 石柱
+  const fall=after>0?Math.floor(150*after*after):0;
+  const dip=t>=3.2&&t<3.7?Math.round(Math.sin((t-3.2)/.5*Math.PI)*2):0;
+  for(let i=-1;i<4;i++){
+    const wx=X1+P*i;
+    drawPillar(X(wx),Y(GY+(i===1?dip:0)),i===0&&after>0,fall);
+  }
+  // 起點柱子的裂縫
+  const cr=t<1?0:kf(t,[[1,0],[1.65,.3],[1.8,.42],[2.1,.42],[2.75,.85],[3,1]]);
+  const hot=t<POP?e:cl(1-after/.9);
+  if(cr>0)for(const c of cracks)if(c[2]<cr){
+    if(after>0&&isChunk(c[0]+25,c[1]))continue;
+    px(X(X1+c[0]),Y(GY+c[1]),hot>.18+c[2]*.6?(hot>.75&&c[2]<.35?CREAM:hot>.45?AMB:EMB):NIGHT);
+  }
+  // 谷底霧
+  const m1=C('#4a8788'),m2=C('#7ab29c');
+  for(let y=106;y<H;y++)for(let x=0;x<W;x++){
+    const w=(x+cam)*Math.PI*2/64,
+      v=(y-119)/22+Math.sin(w+t*Math.PI/3)*.13+Math.sin(w*2-t*Math.PI*2/3)*.09;
+    if(v>bay(x,y))buf[y*W+x]=v>.62+bay(x,y)*.3?m2:m1;
+  }
+  // 蓄力時世界變暗
+  if(e>.05){
+    const g=Math.floor(e*6)/6*.5;
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+      const d=cl(Math.hypot(x-X1,y-84)/130);
+      const f=Math.floor((g*(.35+d))*8+bay(x,y))/8;
+      if(f>0)buf[y*W+x]=mix(buf[y*W+x],NIGHT,Math.min(.75,f));
+    }
+  }
+
+  // 人物姿勢
+  const p=poseAt(t);
+  const pe=ease((t-3.45)/.2)*(1-ease((t-5)/.7));
+  const br=Math.sin((t-3.5)*Math.PI*4)*pe;
+  p[1]+=br*.5;p[3]+=br*1.6;p[5]+=br*2;p[4]-=br*.5;
+  let wind=e*.85;
+  if(after>=0)wind=cl(1-after/.5)*.9;
+  if(t>1.7&&t<1.95)wind=.7*(1-(t-1.7)/.25)+wind*.5;
+  buildFigure(p,t,wind);
+  const tremble=e>.3?Math.round((hash(q*3.1)-.5)*(e>.8?4:2.4)):0;
+  let fx,fy=GY;
+  if(t<POP)fx=X1+kf(t,[[1.7,0],[1.82,-8],[2.1,-6],[2.65,-3],[2.8,0]])+tremble;
+  else{
+    fx=X2+kf(t,[[3,-13],[3.2,-10],[3.55,0]]);
+    if(t<3.2)fy-=11*(1-Math.pow(after/.2,2));else fy+=dip;
+  }
+  fx=Math.round(X(fx));fy=Math.round(Y(fy));
+  const core=[fx+5,fy-13];
+  let s=t<POP?kf(t,stretchK):0;
+  if(s>.02)s*=1+.07*Math.sin(t*95);
+
+  if(e>.05){
+    glow(core[0],core[1],12+e*32,EMB,e*.75);
+    glow(core[0],core[1],6+e*14,AMB,e*.95);
+  }
+  // 吸進來的能量
+  for(let i=0;i<120;i++){
+    const second=i>36,tb=second?1.95+Math.sqrt(hash(i))*.95:.45+hash(i)*.95,
+      du=.28+hash(i+300)*.3,u=(t-tb)/du;
+    if(u<0||u>=1||t>POP||(!second&&t>1.7))continue;
+    const an=hash(i+600)*Math.PI*2,r0=26+hash(i+900)*(second?60:34);
+    for(let k=0;k<(second?5:3);k++){
+      const v=cl(u-k*.025),r=r0*(1-v*v*v),a=an+v*.9;
+      const yy=core[1]+Math.sin(a)*r*.8;
+      if(yy<Y(GY))px(core[0]+Math.cos(a)*r,yy,k===0?CREAM:k<3?AMB:EMB);
+    }
+  }
+  // 浮起的碎石
+  for(let i=0;i<17;i++){
+    const bx=(hash(i+20)-.5)*44,hh=5+hash(i+40)*27;let x=X1+bx,y;
+    if(t<POP){
+      const lf=ease((e-.12-hash(i+60)*.25)/.6);if(lf<.03)continue;
+      y=GY-1-hh*lf+Math.round(Math.sin(t*28+i)*e);
+    }else{
+      if(after>1.2)continue;
+      x+=Math.sign(bx)*(18+hash(i)*38)*after;y=GY-1-hh-34*after+170*after*after;
+      if(Math.abs(x-X1)<24&&y>GY)continue;
+    }
+    const z=hash(i+80)>.55?2:1;
+    for(let a=0;a<=z;a++)for(let b=0;b<z;b++)px(X(x)+a,Y(y)+b,b===0?C('#7eb0a0'):C('#1b3047'));
+  }
+  // 目的地的不穩定火花
+  if(s>.03){
+    const dx=X(X2-8),dy=Y(86);
+    glow(dx,dy,7+s*20,AMB,s*.8);
+    for(let i=0;i<22;i++)if(hash(i*5+q*1.9)<s){
+      const a=hash(i+q*.37)*6.28,r=3+hash(i*2+q)*14*s;
+      px(dx+Math.cos(a)*r,dy+Math.sin(a)*r*1.2,i%3?AMB:CREAM);
+    }
+  }
+  // 原地殘影
+  if(after>=0&&after<.4){
+    const u=after/.4;
+    for(let y=-24;y<0;y++)for(let x=-10;x<11;x++){
+      if(Math.abs(x-y*-.15+2)>8+y*.22)continue;
+      if(hash(x*3.7+y*19.1)>u*1.15)
+        px(X(X1+x*(1-u*.4)),Y(GY+y-u*12*hash(x+y*7)),u<.18?CREAM:u<.45?AMB:EMB);
+    }
+    ring(X(X1),Y(86),42*(1-u)+2,AMB,.8-u*.5);
+    if(u<.75)ring(X(X2-10),Y(83),6+u*68,CREAM,.95-u);
+  }
+  if(after>=0&&after<.22){
+    glow(X(X2-10),Y(83),48,CREAM,1.25*(1-after/.22));
+    glow(X(X1),Y(86),30,AMB,1-after/.22);
+  }
+
+  // 人物本體：拉扯時整列像素被拽長
+  if(s>.004){
+    for(let gy=0;gy<GH;gy++){
+      const rh=hash(gy*3.17+4),jag=(hash(gy*2.3+q*.71)-.5)*s*10;
+      const f=g=>g-OX+P*s*Math.pow(cl((g-OX+14)/31)*(.62+.38*rh),2.4)+jag;
+      for(let gx=0;gx<GW-1;gx++){
+        const c=G[gy*GW+gx];if(!c)continue;
+        const a=Math.round(f(gx)),b=Math.max(a+1,Math.round(f(gx+1)));
+        const far=cl(a/(P*.75)),len=b-a;
+        if(c===1&&len>3)continue;
+        for(let x=a;x<b;x++){
+          if(len>2&&hash(x*1.31+gy*17.7+q*.13)<.1+far*.38)continue;
+          px(fx+x,fy+gy-OY,mix(PAL[c],far>.55?CREAM:AMB,Math.floor(far*4)/4*.8));
+        }
+      }
+    }
+  }else{
+    for(let gy=0;gy<GH;gy++)for(let gx=0;gx<GW;gx++){
+      const c=G[gy*GW+gx];if(!c)continue;
+      const x=fx+gx-OX,y=fy+gy-OY;
+      if(after>=0&&after<.85){
+        const h=hash((gx>>1)*7.3+(gy>>1)*31.7+2),late=h<.38?0:.08+(h-.38)/.62*.58;
+        if(after<late){ // 還沒跟上的身體碎塊
+          if(c===1)continue;
+          const u=after/late,k=Math.pow(u,3.2);
+          const ox=X(X1)+(gx-OX)*1.4,oy=Y(GY)+gy-OY;
+          const hx=lerp(ox,x,k),hy=lerp(oy,y,k)-Math.sin(k*Math.PI)*(h-.45)*34;
+          px(hx,hy,u<.3?AMB:PAL[c]);
+          if(u>.45){px(hx-2,hy,EMB);if(u>.7)px(hx-4,hy,EMB);}
+          continue;
+        }
+        if(after-late<.09){px(x,y,CREAM);continue;}
+      }
+      let col=PAL[c];
+      if(e>.35&&c!==1&&c!==9){
+        const d=Math.hypot(x-core[0],y-core[1]);
+        if(d<e*11&&(1-d/(e*11))*e>bay(x,y)*.9)col=mix(col,CREAM,.65);
+      }
+      px(x,y,col);
+    }
+  }
+  // 胸口的核心
+  if(e>.25&&s<.05){
+    const r=e*2.3+hash(q)*.8;
+    disc(core[0]+3,core[1]+2,r+1,AMB,.6);disc(core[0]+3,core[1]+2,r,CREAM);
+  }
+  // 電弧
+  if(e>.5)for(let i=0;i<4;i++){
+    if(hash(i*9+q*1.7)>e*.75)continue;
+    let x=core[0],y=core[1];const a=hash(i+q*.9)*6.28;
+    for(let k=0;k<12+e*10;k++){
+      x+=Math.cos(a)*1.3+(hash(k+q*3+i)-.5)*2.6;y+=Math.sin(a)+(hash(k*2+q+i*7)-.5)*2.6;
+      if(k>4&&y<Y(GY))px(x,y,k<12?CREAM:AMB);
+    }
+  }
+  // 揚塵：失敗、起跳、落地
+  const puff=(st,wx,n,sp,seed)=>{
+    const a=t-st;if(a<0||a>.75)return;
+    for(let i=0;i<n;i++){
+      const d=i%2?1:-1,h=hash(i+seed),u=a/(.4+h*.35);if(u>=1)continue;
+      const x=wx+d*(3+sp*(.35+h)*(1-Math.pow(1-u,3))),y=GY-1-hash(i+seed+30)*9*u;
+      disc(X(x),Y(y),(1-u)*3.3,i%3?DUST2:DUST,1.15-u*.7);
+    }
+  };
+  puff(1.74,X1-6,10,18,10);puff(3,X1,20,34,50);puff(3.2,X2-8,20,30,90);puff(3.5,X2+8,8,12,130);
+  // 失敗時散掉的火花、落地後身上掉的餘燼
+  const sparks=(st,cx,cy,n,sp,seed)=>{
+    const a=t-st;if(a<0||a>.9)return;
+    for(let i=0;i<n;i++){
+      const lf=.35+hash(i+seed)*.5;if(a>lf)continue;
+      const an=hash(i+seed+70)*6.28,v=sp*(.3+hash(i+seed+140));
+      const x=cx+Math.cos(an)*v*a,y=cy+Math.sin(an)*v*a*.7+60*a*a,u=a/lf;
+      px(X(x),Y(y),u<.3?CREAM:u<.65?AMB:EMB);
+      if(u<.4)px(X(x)-Math.sign(Math.cos(an)),Y(y),AMB);
+    }
+  };
+  sparks(1.72,X1+20,84,32,65,200);sparks(3,X2-8,84,48,95,400);sparks(3,X1,88,24,55,520);
+
+  // 背上蒸氣、喘出的白氣、汗滴
+  if(t>3.35&&t<5.7){
+    for(let i=0;i<18;i++){
+      const a=t-3.35-i*.09,u=a/.65;if(u<0||u>=1)continue;
+      disc(fx-7+hash(i+33)*13+Math.sin(u*5+i)*2,fy-14-u*20,(1-u)*2.1+.3,i%3?DUST2:DUST,.85-u*.6);
+    }
+    const hx=fx+p[4],hy=fy+p[5];
+    for(let k=0;k<4;k++){
+      const a=t-(3.72+k*.5),u=a/.48;if(u<0||u>=1)continue;
+      for(let j=0;j<4;j++)
+        disc(hx+6+u*(8+j*3),hy+2-u*(2+j)+(j%2),.8+Math.sin(u*Math.PI)*1.7,j%2?C('#e3f0d3'):DUST,1-u*.75);
+    }
+    for(let k=0;k<4;k++){
+      const a=t-(3.68+k*.33);if(a<0||a>.36)continue;
+      const y=hy+4+a*a*150;
+      if(y<fy)px(hx+4,y,C('#d8f5e2'));
+      else for(const d of [-2,0,2])px(hx+4+d,fy-1-(d?1:0),C('#a9d9cc'));
+    }
+  }
+  // 前景剪影：週期 256，每輪剛好移動 256
+  const fg=C('#091225'),fg2=C('#132640');
+  for(let x=0;x<W;x++){
+    const w=mod(x+Math.round(cam*2)-qx*2,256),k=w*Math.PI*2/256;
+    let h=5+Math.sin(k*2+1)*5+Math.sin(k*5)*3+Math.sin(k*11+2)*1.3;
+    const b=hash(w*1.9);if(b>.72)h+=2+(b-.72)*22;
+    h=Math.max(1,Math.round(h));
+    for(let y=H-h;y<H;y++)buf[y*W+x]=y===H-h?fg2:fg;
+  }
+  // 空中的微塵
+  for(let i=0;i<16;i++){
+    const x=mod(hash(i+700)*W+t/6*W*(i%2?1:-1)*(i%3?0:1)+Math.sin(t*Math.PI/3+i)*5,W),
+      y=20+hash(i+730)*85+Math.sin(t*Math.PI*2/3+i*2)*3;
+    if(hash(i+760)>.5+.5*Math.sin(t*Math.PI*2/3+i))px(x,y,C('#b9d9b5'));
+  }
+
+  lc.putImageData(img,0,0);
+  ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(lo,0,0,960,540);
+}
+window.renderAt=renderAt;
+renderAt(0);
+let t0=null;
+requestAnimationFrame(function loop(n){
+  if(t0===null)t0=n;
+  renderAt(((n-t0)/1000)%LOOP);
+  requestAnimationFrame(loop);
+});
+})();
+</script>
+</body>
+</html>

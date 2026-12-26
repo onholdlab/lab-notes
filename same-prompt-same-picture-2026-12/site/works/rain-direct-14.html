@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;background:#040507}
+body{display:flex;align-items:center;justify-content:center;overflow:hidden}
+canvas{display:block;max-width:100vw;max-height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script>
+(function(){
+"use strict";
+const DUR=6, TAU=Math.PI*2;
+const W=480,H=270;            // 低解析場景：每個字元格 = 3x5 個取樣點
+const COLS=160,ROWS=54,CW=6,CH=10;
+const out=document.getElementById('c'), octx=out.getContext('2d');
+
+function mk(w,h,read){
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  return [c,c.getContext('2d',read?{willReadFrequently:true}:undefined)];
+}
+function rng(s){return function(){
+  s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);
+  t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const ss=(a,b,v)=>{v=clamp((v-a)/(b-a),0,1);return v*v*(3-2*v);};
+const rgba=(r,g,b,a)=>'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+clamp(a,0,1).toFixed(4)+')';
+
+/* ---------- 字元圖集 ---------- */
+const CHARS=" .'`,-_:;~\"^!|/\\()<>+=*rcvxzLTYiltjnuoaeswXOVUCJQ0#%&8B@$MW";
+const NG=CHARS.length;
+const atlas=new Float32Array(NG*60), shape=new Float32Array(NG*15), gmean=new Float32Array(NG);
+(function(){
+  const [,g]=mk(CW,CH,true);
+  g.font='bold 10px Menlo,Consolas,"DejaVu Sans Mono","Courier New",monospace';
+  g.textAlign='center';g.textBaseline='alphabetic';
+  let mx=0;
+  for(let k=0;k<NG;k++){
+    g.fillStyle='#000';g.fillRect(0,0,CW,CH);
+    g.fillStyle='#fff';g.fillText(CHARS[k],3,8);
+    const d=g.getImageData(0,0,CW,CH).data;
+    for(let i=0;i<60;i++)atlas[k*60+i]=d[i*4+1]/255;
+    for(let y=0;y<5;y++)for(let x=0;x<3;x++){
+      const a=k*60+y*2*6+x*2;
+      const v=(atlas[a]+atlas[a+1]+atlas[a+6]+atlas[a+7])/4;
+      shape[k*15+y*3+x]=v;if(v>mx)mx=v;
+    }
+  }
+  for(let k=0;k<NG;k++){
+    let s=0;
+    for(let i=0;i<15;i++){shape[k*15+i]/=(mx||1);s+=shape[k*15+i];}
+    gmean[k]=s/15;
+  }
+})();
+const jitter=new Float32Array(COLS*ROWS);
+{const r=rng(91);for(let i=0;i<jitter.length;i++)jitter[i]=0.84+r()*0.32;}
+
+/* ---------- 場景 ---------- */
+const [scene,S]=mk(W,H,true);
+const [fog,F]=mk(W,H);
+const [bloom,B]=mk(96,54);
+const GX=30,GY=12,GR=450,GB=210;       // 玻璃範圍
+const LX=134,LY=61;                    // 路燈燈頭
+
+function glow(g,x,y,r,cr,cg,cb,a){
+  const q=g.createRadialGradient(x,y,0,x,y,r);
+  q.addColorStop(0,rgba(cr,cg,cb,a));
+  q.addColorStop(.35,rgba(cr,cg,cb,a*.38));
+  q.addColorStop(1,rgba(cr,cg,cb,0));
+  g.fillStyle=q;g.fillRect(x-r,y-r,r*2,r*2);
+}
+
+// 窗外靜態景
+const [street,G]=mk(W,H);
+(function(){
+  const r=rng(7);
+  let q=G.createLinearGradient(0,GY,0,152);
+  q.addColorStop(0,'#0b1730');q.addColorStop(.6,'#1a3050');q.addColorStop(1,'#34506c');
+  G.fillStyle=q;G.fillRect(0,0,W,H);
+  // 遠處樓房
+  const bs=[[26,46,72],[70,34,96],[102,42,82],[146,30,104],[178,44,74],[224,30,100],[256,40,88],[298,38,62],[338,50,86],[390,34,70],[426,40,92]];
+  for(const [x,w,y] of bs){
+    q=G.createLinearGradient(0,y,0,152);
+    q.addColorStop(0,'#0a1424');q.addColorStop(1,'#14253a');
+    G.fillStyle=q;G.fillRect(x,y,w,152-y);
+    G.fillStyle='rgba(110,145,180,.38)';G.fillRect(x,y,w,1.2);
+    for(let yy=y+8;yy<140;yy+=10)for(let xx=x+5;xx<x+w-5;xx+=9){
+      const v=r();
+      if(v<.07){G.fillStyle='rgba(235,170,90,.55)';G.fillRect(xx,yy,3,4);}
+      else if(v<.35){G.fillStyle='rgba(70,100,130,.3)';G.fillRect(xx,yy,3,4);}
+    }
+  }
+  // 人行道與馬路
+  q=G.createLinearGradient(0,150,0,172);
+  q.addColorStop(0,'#23374a');q.addColorStop(1,'#2c4256');
+  G.fillStyle=q;G.fillRect(0,150,W,22);
+  G.fillStyle='#5a7288';G.fillRect(0,170,W,1.6);
+  q=G.createLinearGradient(0,172,0,212);
+  q.addColorStop(0,'#0c1626');q.addColorStop(1,'#1a2b40');
+  G.fillStyle=q;G.fillRect(0,172,W,40);
+  // 一路遠去的路燈
+  G.globalCompositeOperation='lighter';
+  const far=[[228,94,.85],[285,108,.7],[327,118,.58],[358,125,.48],[382,130,.4],[402,134,.33],[418,137,.27]];
+  for(const [x,y,s] of far){
+    G.strokeStyle=rgba(120,120,120,.55*s);G.lineWidth=1.4*s+.4;
+    G.beginPath();G.moveTo(x,y);G.lineTo(x,154);G.stroke();
+    glow(G,x,y,26*s,255,165,80,.75);
+    G.fillStyle=rgba(255,205,135,1);G.beginPath();G.arc(x,y,2.6*s,0,TAU);G.fill();
+  }
+  // 主燈光錐
+  q=G.createLinearGradient(0,LY,0,170);
+  q.addColorStop(0,'rgba(255,185,95,.55)');q.addColorStop(.5,'rgba(255,165,80,.22)');q.addColorStop(1,'rgba(255,155,70,.14)');
+  G.fillStyle=q;G.beginPath();G.moveTo(LX-5,LY);G.lineTo(LX+5,LY);G.lineTo(186,168);G.lineTo(80,168);G.fill();
+  G.save();G.translate(LX,163);G.scale(1,.17);glow(G,0,0,72,255,175,90,.9);G.restore();
+  G.globalCompositeOperation='source-over';
+  // 燈柱
+  G.strokeStyle='#97795a';G.lineWidth=2.4;G.lineCap='round';
+  G.beginPath();G.moveTo(156,168);G.lineTo(156,66);G.quadraticCurveTo(155,54,136,57);G.stroke();
+  G.fillStyle='#97795a';G.fillRect(153,160,6,9);
+  // 空長椅
+  G.fillStyle='#d49c5c';
+  G.fillRect(103,141,44,2);G.fillRect(103,146,44,2);
+  G.fillRect(100,153,50,2.6);
+  G.fillStyle='#8c653f';
+  G.fillRect(105,141,2,24);G.fillRect(143,141,2,24);
+  G.fillStyle='rgba(8,12,20,.6)';G.fillRect(102,165,46,2);
+})();
+
+// 室內：窗框、窗簾、窗台（中間透明）
+const [room,R]=mk(W,H);
+(function(){
+  R.fillStyle='#171013';R.fillRect(0,0,W,H);
+  let q=R.createLinearGradient(0,0,W,0);
+  q.addColorStop(0,'#4a3429');q.addColorStop(.7,'#7a5539');q.addColorStop(1,'#96683f');
+  R.fillStyle=q;R.fillRect(GX-9,GY-9,GR-GX+18,GB-GY+16);
+  R.clearRect(GX,GY,GR-GX,GB-GY);
+  R.fillStyle=q;R.fillRect(300,GY,9,GB-GY);
+  R.fillStyle='#22171a';R.fillRect(300,GY,2,GB-GY);
+  R.fillStyle='#c08a55';R.fillRect(307,GY,1.6,GB-GY);
+  R.fillStyle='#b58252';R.fillRect(GX,GB-1,GR-GX,1.4);
+  // 窗台
+  q=R.createLinearGradient(0,212,0,240);
+  q.addColorStop(0,'#6a4630');q.addColorStop(1,'#8a5c3a');
+  R.fillStyle=q;R.fillRect(0,212,W,28);
+  R.globalCompositeOperation='lighter';
+  R.save();R.translate(385,228);R.scale(1,.18);glow(R,0,0,130,255,165,85,.5);R.restore();
+  R.globalCompositeOperation='source-over';
+  R.strokeStyle='rgba(40,24,18,.5)';R.lineWidth=1;
+  R.beginPath();R.moveTo(0,221);R.lineTo(300,220);R.moveTo(90,231);R.lineTo(480,230);R.stroke();
+  R.fillStyle='#d39a60';R.fillRect(0,240,W,2);
+  q=R.createLinearGradient(0,242,0,H);
+  q.addColorStop(0,'#24160f');q.addColorStop(1,'#130c0d');
+  R.fillStyle=q;R.fillRect(0,242,W,28);
+})();
+
+/* ---------- 雨滴資料 ---------- */
+const rain=[],beads=[],runs=[],splash=[],shimmer=[];
+(function(){
+  let r=rng(23);
+  for(let i=0;i<170;i++)rain.push({x:GX-5+r()*(GR-GX+50),p:r(),n:8+Math.floor(r()*7),l:8+r()*13,a:.16+r()*.3});
+  r=rng(58);
+  for(let i=0;i<190;i++){
+    const s=r();
+    beads.push({x:GX+4+r()*(GR-GX-8),y:GY+3+r()*(GB-GY-8),r:.6+s*s*1.7,a:.3+r()*.5,p:r()*TAU});
+  }
+  r=rng(314);
+  for(let i=0;i<24;i++)runs.push({
+    x:GX+10+(i+.15+r()*.7)*(GR-GX-20)/24,y0:GY+r()*55,y1:GB+6,
+    p:(i*.618+r()*.1)%1,r:1.7+r()*1.1,w:r()*TAU,k:.05+r()*.05,m:1.2+r()*2,s:r()*TAU});
+  r=rng(77);
+  for(let i=0;i<46;i++)splash.push({x:GX+r()*(GR-GX),y:157+r()*50,p:r(),n:6+Math.floor(r()*6)});
+  for(let i=0;i<44;i++)shimmer.push({y:173+r()*36,x:(r()-.5)*28,w:4+r()*13,n:3+Math.floor(r()*6),p:r()*TAU});
+})();
+const runX=(d,y)=>d.x+Math.sin(y*d.k+d.w)*d.m+Math.sin(y*d.k*2.7+d.s)*d.m*.4;
+function runState(d,t){
+  const L=(t/DUR+d.p)%1, q=clamp(L/.74,0,1);
+  // 停一下、再滑一段
+  const e=q-Math.sin(q*TAU*3)/(TAU*3)*.88;
+  return {y:d.y0+(d.y1-d.y0)*e,grow:ss(0,.05,L),fade:1-ss(.72,.98,L)};
+}
+
+/* ---------- 車：靠近、慢下來、離開 ---------- */
+function carX(t){
+  const u=clamp((t-.35)/4.35,0,1);
+  return 625-770*(u+.135*Math.sin(TAU*u));
+}
+function drawCar(g,x,t){
+  const u=clamp((t-.35)/4.35,0,1), brake=ss(.2,.36,u)*(1-ss(.56,.66,u));
+  g.save();g.translate(x,0);
+  g.globalCompositeOperation='lighter';
+  let q=g.createLinearGradient(-38,0,-165,0);
+  q.addColorStop(0,'rgba(255,240,200,.8)');q.addColorStop(.4,'rgba(255,225,170,.3)');q.addColorStop(1,'rgba(255,215,150,0)');
+  g.fillStyle=q;g.beginPath();g.moveTo(-36,179);g.lineTo(-165,138);g.lineTo(-165,203);g.lineTo(-36,184);g.fill();
+  g.globalCompositeOperation='source-over';
+  g.fillStyle='rgba(3,6,12,.75)';g.fillRect(-36,192,72,4);
+  g.beginPath();
+  g.moveTo(-37,191);g.lineTo(-37,180);g.quadraticCurveTo(-35,175,-20,174);
+  g.lineTo(-9,163);g.quadraticCurveTo(-6,161,8,161);g.quadraticCurveTo(17,161,24,174);
+  g.lineTo(34,176);g.quadraticCurveTo(37,178,37,191);g.closePath();
+  g.fillStyle='#101b2b';g.fill();g.strokeStyle='#86a0ba';g.lineWidth=1.5;g.stroke();
+  g.fillStyle='#3a5570';
+  g.beginPath();g.moveTo(-14,173);g.lineTo(-6,165);g.lineTo(3,165);g.lineTo(3,173);g.fill();
+  g.beginPath();g.moveTo(6,173);g.lineTo(6,165);g.lineTo(12,165);g.lineTo(18,173);g.fill();
+  for(const wx of [-21,21]){
+    g.fillStyle='#05080e';g.beginPath();g.arc(wx,191,6,0,TAU);g.fill();
+    g.strokeStyle='#6d8298';g.lineWidth=1.2;g.beginPath();g.arc(wx,191,4.6,0,TAU);g.stroke();
+  }
+  g.globalCompositeOperation='lighter';
+  glow(g,-37,181,38,255,235,190,1);
+  g.fillStyle='#fff3d0';g.beginPath();g.arc(-37,181,3.4,0,TAU);g.fill();
+  glow(g,37,181,22+brake*18,255,50,35,.6+brake*.4);
+  g.fillStyle='#ff5a48';g.fillRect(35,179,3,4.5);
+  // 濕路面倒影
+  for(let i=0;i<6;i++){
+    const w=5+2.5*Math.sin(t*TAU+i*2.1);
+    g.fillStyle=rgba(255,225,170,.6-i*.08);g.fillRect(-38-w,195+i*2.7,w*2,1.3);
+    g.fillStyle=rgba(255,60,45,(.45-i*.06)*(1+brake*.5));g.fillRect(37-w*.7,195+i*2.7,w*1.4,1.3);
+  }
+  g.restore();
+}
+
+function wipe(g){
+  g.globalCompositeOperation='destination-out';
+  g.lineCap='round';g.lineJoin='round';
+  g.strokeStyle='rgba(0,0,0,.9)';g.lineWidth=31;
+  g.beginPath();
+  g.moveTo(92,67);g.quadraticCurveTo(165,42,232,67);
+  g.quadraticCurveTo(268,86,220,94);g.quadraticCurveTo(140,86,82,104);
+  g.quadraticCurveTo(66,122,120,122);g.quadraticCurveTo(200,112,258,126);
+  g.quadraticCurveTo(272,148,215,150);g.quadraticCurveTo(140,142,90,155);
+  g.quadraticCurveTo(80,176,130,178);g.quadraticCurveTo(190,172,248,180);
+  g.stroke();
+}
+
+function drawFog(t){
+  const g=F;
+  g.globalCompositeOperation='source-over';g.clearRect(0,0,W,H);
+  let q=g.createLinearGradient(0,GY,0,GB);
+  q.addColorStop(0,'rgba(52,76,102,.42)');q.addColorStop(.55,'rgba(66,92,118,.58)');q.addColorStop(1,'rgba(88,114,136,.82)');
+  g.fillStyle=q;g.fillRect(GX,GY,GR-GX,GB-GY);
+  wipe(g);
+  // 車走後，玻璃上的一口嘆息
+  const s=(t-4.05+DUR)%DUR;
+  const b=ss(0,.75,s)*(1-ss(.95,2.85,s));
+  g.globalCompositeOperation='source-over';
+  if(b>0){
+    g.save();g.translate(214,132);g.scale(1.25,.9);
+    const rad=30+20*ss(0,1.3,s);
+    q=g.createRadialGradient(0,0,0,0,0,rad);
+    q.addColorStop(0,rgba(158,184,202,.85*b));q.addColorStop(.55,rgba(140,168,190,.6*b));q.addColorStop(1,rgba(120,150,176,0));
+    g.fillStyle=q;g.fillRect(-rad,-rad,rad*2,rad*2);g.restore();
+  }
+  // 滑落的水珠把霧劃開
+  g.globalCompositeOperation='destination-out';g.lineCap='round';
+  for(const d of runs){
+    const st=runState(d,t);
+    g.strokeStyle=rgba(0,0,0,.85*st.fade);g.lineWidth=d.r*1.8;
+    g.beginPath();g.moveTo(runX(d,d.y0),d.y0);
+    for(let y=d.y0+4;y<st.y;y+=4)g.lineTo(runX(d,y),y);
+    g.lineTo(runX(d,st.y),st.y);g.stroke();
+  }
+}
+
+function curtain(g,x0,x1,dir,t,light){
+  const n=Math.abs(x1-x0);
+  for(let i=0;i<n;i+=1.5){
+    const u=i/n, x=dir>0?x0+i:x1-i-1.5;
+    const sway=Math.sin(TAU*t/DUR+u*3)*.35;
+    const f=.5+.5*Math.sin(u*TAU*3.5+sway+(dir>0?0:1.4));
+    const k=.18+.82*Math.pow(f,1.6)+light*.25;
+    const warm=dir>0?.72:1;
+    const q=g.createLinearGradient(0,0,0,222);
+    q.addColorStop(0,rgba(70*k*warm,34*k*warm,42*k*warm,1));
+    q.addColorStop(1,rgba(168*k*warm,82*k*warm,70*k*warm,1));
+    g.fillStyle=q;g.fillRect(x,0,2,219+Math.sin(u*TAU*3.5+sway)*2);
+  }
+}
+
+function cup(g,x,base,lid){
+  const w=17,h=25,top=base-h;
+  g.save();
+  g.fillStyle='rgba(20,10,8,.55)';g.beginPath();g.ellipse(x-9,base,25,3.4,0,0,TAU);g.fill();
+  const q=g.createLinearGradient(x-w,0,x+w,0);
+  if(lid){q.addColorStop(0,'#35504e');q.addColorStop(.6,'#8fb3a4');q.addColorStop(.85,'#e0f0d8');q.addColorStop(1,'#a0bba6');}
+  else{q.addColorStop(0,'#6a4c38');q.addColorStop(.6,'#d2ad7c');q.addColorStop(.85,'#fff0cc');q.addColorStop(1,'#cfa677');}
+  // 杯耳
+  const s=lid?1:-1;
+  g.strokeStyle=lid?'#b9d2bd':'#9c7552';g.lineWidth=3;
+  g.beginPath();g.ellipse(x+s*(w+1),top+11,6.5,7,0,0,TAU);g.stroke();
+  g.fillStyle=q;
+  g.beginPath();g.moveTo(x-w,top);g.lineTo(x-w+2,base-6);
+  g.quadraticCurveTo(x-w+4,base,x-7,base+1);g.lineTo(x+7,base+1);
+  g.quadraticCurveTo(x+w-4,base,x+w-2,base-6);g.lineTo(x+w,top);g.closePath();g.fill();
+  g.fillStyle=lid?'rgba(30,62,64,.75)':'rgba(120,52,30,.75)';g.fillRect(x-w+1,top+10,w*2-2,2.2);
+  if(lid){
+    g.fillStyle='#1d3233';g.fillRect(x-w,top-1,w*2,2);
+    g.fillStyle=q;
+    g.beginPath();g.moveTo(x-w-2,top-1);g.quadraticCurveTo(x-w+3,top-9,x,top-10);
+    g.quadraticCurveTo(x+w-3,top-9,x+w+2,top-1);g.closePath();g.fill();
+    g.fillStyle='#d8ebd2';g.beginPath();g.arc(x,top-12,3.2,0,TAU);g.fill();
+  }else{
+    g.fillStyle='#ffe6b8';g.beginPath();g.ellipse(x,top,w,3.8,0,0,TAU);g.fill();
+    g.fillStyle='#54250f';g.beginPath();g.ellipse(x,top+.6,w-2.6,2.4,0,0,TAU);g.fill();
+  }
+  g.restore();
+}
+
+function steam(g,x,y0,t){
+  g.save();g.globalCompositeOperation='lighter';g.lineCap='round';
+  for(let k=0;k<3;k++){
+    const n=2+k%2;let px=0,py=0;
+    for(let i=0;i<=34;i++){
+      const u=i/34,y=y0-u*(72-k*9);
+      const X=x+(k-1)*6+Math.sin(u*7+k*2-TAU*n*t/DUR)*(1+u*8)+Math.sin(u*3.2-TAU*t/DUR+k)*5*u;
+      if(i){
+        const a=Math.sin(Math.PI*Math.pow(u,.6))*(.5+.2*Math.sin(u*9-TAU*n*t/DUR+k*2));
+        g.strokeStyle=rgba(235,215,190,a*.8);g.lineWidth=1.6+u*2.6;
+        g.beginPath();g.moveTo(px,py);g.lineTo(X,y);g.stroke();
+      }
+      px=X;py=y;
+    }
+  }
+  g.restore();
+}
+
+function drawScene(t){
+  const g=S,cx=carX(t);
+  const carLight=ss(520,300,cx)*ss(-110,60,cx);
+  g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.globalCompositeOperation='source-over';
+  g.fillStyle='#000';g.fillRect(0,0,W,H);
+  g.save();g.beginPath();g.rect(GX,GY,GR-GX,GB-GY);g.clip();
+  g.drawImage(street,0,0);
+
+  // 路燈與倒影
+  const fl=1+.05*Math.sin(TAU*t/DUR*5)+.03*Math.sin(TAU*t/DUR*11+1);
+  g.globalCompositeOperation='lighter';
+  glow(g,LX,LY,64,255,170,80,.72*fl);
+  g.fillStyle='#ffe9b8';g.beginPath();g.ellipse(LX,LY,7,3.6,0,0,TAU);g.fill();
+  for(const s of shimmer){
+    const k=.5+.5*Math.sin(TAU*s.n*t/DUR+s.p);
+    g.fillStyle=rgba(255,165,80,.16+.5*k);
+    g.fillRect(LX+s.x-s.w/2+k*3,s.y,s.w,1.4);
+  }
+  g.globalCompositeOperation='source-over';
+  if(cx>-140&&cx<620)drawCar(g,cx,t);
+
+  // 外面的雨
+  g.globalCompositeOperation='lighter';g.lineCap='butt';g.lineWidth=1;
+  for(const d of rain){
+    const f=(d.p+d.n*t/DUR)%1,y=GY-22+f*(GB-GY+36),x=d.x-f*22;
+    const near=Math.exp(-((x-LX)*(x-LX)+(y-95)*(y-95))/3600);
+    const cl=carLight*Math.exp(-Math.pow((x-cx+85)/65,2))*ss(125,170,y);
+    const a=d.a+near*.4+cl*.5,w=clamp(near+cl,0,1);
+    g.strokeStyle=rgba(120+135*w,165+40*w,215-65*w,a);
+    g.beginPath();g.moveTo(x,y);g.lineTo(x-d.l*.11,y+d.l);g.stroke();
+  }
+  for(const p of splash){
+    const f=(p.p+p.n*t/DUR)%1;
+    if(f<.45){
+      const a=(1-f/.45)*.5,r=1+f*9;
+      g.strokeStyle=rgba(160,195,225,a);g.beginPath();g.ellipse(p.x,p.y,r,r*.35,0,0,TAU);g.stroke();
+    }
+  }
+  g.globalCompositeOperation='source-over';
+
+  // 霧與玻璃上的水珠
+  drawFog(t);g.drawImage(fog,0,0);
+  for(const d of beads){
+    const l=Math.exp(-Math.pow((d.x-LX)/75,2))*.8;
+    const c=carLight*Math.exp(-Math.pow((d.x-cx+40)/75,2));
+    const w=clamp(l+c,0,1),a=d.a*(.8+.2*Math.sin(TAU*t/DUR+d.p))+c*.35;
+    g.fillStyle=rgba(140+115*w,180+35*w,215-55*w,a);
+    g.beginPath();g.ellipse(d.x,d.y,d.r*.85,d.r*1.15,0,0,TAU);g.fill();
+  }
+  g.lineCap='round';
+  for(const d of runs){
+    const st=runState(d,t);
+    const w=clamp(Math.exp(-Math.pow((d.x-LX)/70,2))*.8+carLight*Math.exp(-Math.pow((d.x-cx+40)/80,2)),0,1);
+    const cr=165+90*w,cg=205+20*w,cb=235-60*w;
+    g.lineWidth=1.15;
+    let py=Math.max(d.y0,st.y-95),px=runX(d,py);const start=py;
+    for(let y=py+5;y<st.y;y+=5){
+      const X=runX(d,y),k=(y-start)/(st.y-start+.01);
+      g.strokeStyle=rgba(cr,cg,cb,(.06+.55*k)*st.fade);
+      g.beginPath();g.moveTo(px,py);g.lineTo(X,y);g.stroke();px=X;py=y;
+    }
+    const X=runX(d,st.y),r=d.r*st.grow;
+    g.fillStyle=rgba(cr,cg,cb,.95*st.grow);
+    g.beginPath();g.ellipse(X,st.y,r,r*1.6,0,0,TAU);g.fill();
+    g.fillStyle=rgba(255,255,245,st.grow);
+    g.beginPath();g.arc(X+r*.25,st.y+r*.5,r*.45,0,TAU);g.fill();
+  }
+  // 室內燈光在玻璃上的淡影
+  g.globalCompositeOperation='lighter';
+  glow(g,440,165,120,255,140,65,.24);
+  g.restore();
+
+  // 室內
+  g.globalCompositeOperation='source-over';
+  g.drawImage(room,0,0);
+  curtain(g,0,51,1,t,carLight*ss(260,40,cx));
+  curtain(g,441,480,-1,t,carLight*ss(220,420,cx));
+  cup(g,346,230,false);
+  cup(g,400,231,true);
+  steam(g,346,202,t);
+
+  // 車燈掃進屋內
+  g.globalCompositeOperation='lighter';
+  if(carLight>0)glow(g,cx-30,185,170,255,215,150,.17*carLight);
+  g.globalCompositeOperation='source-over';
+  const v=g.createRadialGradient(245,135,130,245,135,300);
+  v.addColorStop(0,'rgba(2,3,8,0)');v.addColorStop(1,'rgba(2,3,8,.72)');
+  g.fillStyle=v;g.fillRect(0,0,W,H);
+}
+
+/* ---------- 場景 → 字元 ---------- */
+const img=octx.createImageData(960,540),px=img.data;
+for(let i=3;i<px.length;i+=4)px[i]=255;
+const tg=new Float32Array(15);
+const powD=new Float32Array(256),powB=new Float32Array(256);
+for(let i=0;i<256;i++){powD[i]=Math.pow(i/255,.78)*.82;powB[i]=Math.min(1,Math.pow(i/255,.62)*1.16);}
+
+function ascii(){
+  const d=S.getImageData(0,0,W,H).data;
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    let ar=0,ag=0,ab=0,mx=0,i=0;
+    for(let y=0;y<5;y++){
+      let o=((r*5+y)*W+c*3)*4;
+      for(let x=0;x<3;x++,o+=4,i++){
+        const R1=d[o],G1=d[o+1],B1=d[o+2];
+        ar+=R1;ag+=G1;ab+=B1;
+        const l=powD[Math.min(255,(Math.max(R1,G1,B1)*.65+(R1+G1+B1)*.1167)|0)];
+        tg[i]=l;if(l>mx)mx=l;
+      }
+    }
+    const j=jitter[r*COLS+c];let mean=0;
+    for(i=0;i<15;i++){
+      const n=mx>0?tg[i]/mx:0;
+      tg[i]=mx*n*Math.sqrt(n)*j;mean+=tg[i];
+    }
+    mean/=15;
+    // 同時比對濃淡與筆畫形狀
+    let best=0,bs=1e9;
+    for(let k=0;k<NG;k++){
+      const m=mean-gmean[k];let s=150*m*m;
+      if(s>=bs)continue;
+      const b=k*15;
+      for(i=0;i<15;i++){const e=tg[i]-shape[b+i];s+=e*e;}
+      if(s<bs){bs=s;best=k;}
+    }
+    ar/=15;ag/=15;ab/=15;
+    const top=Math.max(ar,ag,ab,1),br=powB[Math.min(255,top|0)]*255/top;
+    const fr=ar*br,fg=ag*br,fb=ab*br,a0=best*60;
+    for(let y=0;y<CH;y++){
+      let o=((r*CH+y)*960+c*CW)*4;
+      for(let x=0;x<CW;x++,o+=4){
+        const a=atlas[a0+y*CW+x];
+        px[o]=4+fr*a;px[o+1]=5+fg*a;px[o+2]=9+fb*a;
+      }
+    }
+  }
+  octx.setTransform(1,0,0,1,0,0);
+  octx.globalAlpha=1;octx.globalCompositeOperation='source-over';
+  octx.putImageData(img,0,0);
+  // 柔和光暈
+  B.globalCompositeOperation='copy';B.imageSmoothingEnabled=true;
+  B.drawImage(scene,0,0,96,54);
+  octx.globalCompositeOperation='lighter';octx.imageSmoothingEnabled=true;
+  octx.globalAlpha=.27;octx.drawImage(bloom,0,0,960,540);
+  octx.globalAlpha=1;octx.globalCompositeOperation='source-over';
+}
+
+function draw(t){
+  t=((Number(t)||0)%DUR+DUR)%DUR;
+  drawScene(t);ascii();
+}
+
+/* ---------- 播放；外部呼叫 renderAt 時停在指定時刻 ---------- */
+let raf=0,t0=null;
+function loop(now){
+  if(t0===null)t0=now;
+  draw((now-t0)/1000);
+  raf=requestAnimationFrame(loop);
+}
+window.renderAt=function(t){
+  if(raf){cancelAnimationFrame(raf);raf=0;}
+  draw(t);
+};
+draw(0);
+raf=requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
