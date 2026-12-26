@@ -6,7 +6,7 @@ ONHOLDLAB, 2026-12-26, [繁體中文](README.zh-Hant.md)
 
 ![Fourteen iced drinks made by the same AI from the same text](site/img/wall-drink.webp)
 
-All 14 pictures came from the same text: a freshly poured iced drink, in an illustration style, that makes you want it right now. The text didn't say what should go in the glass. Each run started fresh, so the AI never saw its earlier pictures.
+All 14 pictures came from the same text, given to the same AI (Claude Opus 5.6) 14 times: a freshly poured iced drink, in an illustration style, that makes you want it right now. The text didn't say what should go in the glass. Each run started fresh, so the AI never saw its earlier pictures.
 
 All 14 have mint, a slice of fruit on the rim, ice on the table and cut fruit beside the glass. Thirteen have a red-and-white straw. Thirteen have a teal wall.
 
@@ -31,11 +31,11 @@ When I looked at the results, I thought they looked really good. Then Claude put
 | Prompt and runs | In every picture | Also common |
 | --- | --- | --- |
 | Iced drink, 14 runs | Mint, fruit on the rim, ice on the table, cut fruit | Red-and-white straw 13, teal wall 13 |
-| Rain on a window, 17 runs | Two cups, a street lamp | Steam from a cup 14–16, curtains 14–15, cone of light under the lamp 11–13 |
+| Rainy window, 17 runs | Two cups, a street lamp | Steam from a cup 14–16, curtains 14–15, cone of light under the lamp 11–13 |
 | Teleport, 13 runs | Big moon or sun, two platforms, starts on the left, cape or scarf, stars | Brick platforms 12 |
-| Lighting a candle after a power cut, 14 runs | Hanging lamp, curtains, city outside | Mug 13, matchbox 13, cat 11 |
+| Candle, 14 runs | Hanging lamp, curtains, city outside | Mug 13, matchbox 13, cat 11 |
 | Wet hair, 9 runs | Seen from behind, blurred lights, reflections on the ground | Blown to the right 8, long and loose 8–9, blotchy jacket 7–9 |
-| Zero-gravity breakfast table, 9 runs | Big planet outside, a hand reaching in, toast | Blueberries 8, fried egg 7, floating yellow drink 7 |
+| Breakfast table, 9 runs | Big planet outside, a hand reaching in, toast | Blueberries 8, fried egg 7, floating yellow drink 7 |
 
 A range means the two counters disagreed. Teleport was actually run 14 times, but one result was completely black and isn't counted.
 
@@ -62,7 +62,7 @@ The last one is much lower. Four things to keep in mind:
 - There are only three pictures per prompt.
 - A new method can bring new habits. All three breakfast tables made with the last method have a person upside down, and that person always wears a teal top.
 
-Having fewer of these items doesn't make a picture better, either. We also had an AI judge, without knowing the method, which picture better conveyed the feeling in the prompt. The last method beat asking directly on all 6 prompts, but it cost about three times as much. The bar we set beforehand was winning at least 5 of 6 prompts for the same money. Against "spend the same money on more tries and pick one" and "spend the same money on more revisions", it won only 4 each time, so it didn't pass. On eight new prompts, compared only with "more revisions", it won 2.
+Having fewer of these items doesn't make a picture better, either. We also had an AI judge, without knowing the method, which picture better conveyed the feeling in the prompt. The last method beat asking directly on all 6 prompts, but it cost about three times as much. So the fair comparison is with other ways to spend the same money: asking directly many times and picking one, or revising one picture several times. We decided beforehand that it had to win at least 5 of 6 prompts. It won only 4 against each, so it didn't pass. On eight new prompts, compared with revising several times, it won only 2.
 
 ## What this does and doesn't show
 
