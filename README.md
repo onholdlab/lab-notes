@@ -2,7 +2,7 @@ Web version: https://onholdlab.com/lab-notes/
 
 # ONHOLDLAB experiments
 
-We use AI to make games, write plans, and set work rules. When a method looks useful, we test it with a pre-written prediction and decision rule. The result can be positive or negative. Each folder includes the data, code, and limits of one finished experiment.
+How similar are the drinks AI draws from the same prompt? Can it recall a decision you changed during a long conversation? Each folder covers one experiment, its results and limitations, and any data or code we can share.
 
 | Experiment | What it asks |
 |---|---|

@@ -2,8 +2,8 @@
 
 # ONHOLDLAB lab notes
 
-ONHOLDLAB 公開的實驗紀錄。每個資料夾是一個做完的實驗，附資料、程式和限制。
-Public experiment records from ONHOLDLAB. Each folder is one finished experiment with its data, code and limits.
+同一段提示畫出來的冰飲有多像？對話裡改過的決定，AI 還記得嗎？每個資料夾記錄一項實驗的做法、結果和限制，並附上能公開的資料或程式。
+How similar are the drinks AI draws from the same prompt? Can it recall a decision you changed during a long conversation? Each folder covers one experiment, its results and limitations, and any data or code we can share.
 
 | 資料夾 | 內容 |
 |---|---|
